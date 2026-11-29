@@ -40,7 +40,21 @@ extern float offsetY_field_scaled_max;
 
 extern int currentInput;
 
+bool ctrAlternativeControls();
+bool ctrTouchPlay();
+int ctrControlPreset();
+bool ctrSetControlPreset(int preset);
+bool ctrTouchControlsSwapped();
+bool ctrDirectMovement();
+bool ctrAlwaysRun();
+bool ctrSetControlPreset(int preset, bool swapped, bool direct, bool run);
+bool ctrSetControlPreset(int preset, bool swapped);
+int ctrCursorSpeedPercent();
+bool ctrSetControlPreset(int preset, bool swapped, int speedPercent);
+void ctrTouchPlayState(int* dx, int* dy);
+bool ctrSetAlternativeControls(bool enabled);
 void ctr_input_center_mouse(void);
+void ctrRememberAlternativeCursor();
 
 void ctr_input_get_touch(int *newX, int *newY);
 void ctr_input_process(void);

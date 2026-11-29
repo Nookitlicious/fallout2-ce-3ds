@@ -20,6 +20,15 @@ public:
         width_ = height_ = 0;
     }
 
+    // Reconvert the original pixels when a renderer-only overlay moves.
+    void markRowsDirty(int first, int last)
+    {
+        for (int y = first < 0 ? 0 : first; y <= last && y < kMaxRows; ++y) {
+            dirty_[y] = 1;
+            usageValid_[y] = 0;
+        }
+    }
+
     void copyRect(const uint8_t* src, int srcPitch, uint8_t* dst, int dstPitch,
         int width, int height, int destY, bool forceCopy = false)
     {

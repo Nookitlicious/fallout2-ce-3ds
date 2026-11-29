@@ -4,6 +4,16 @@
 #include <string.h>
 
 #include "ctr_render_rows.h"
+#include "ctr_hud_focus.h"
+#include "ctr_touch_play.h"
+#include "ctr_original_hud_buttons.h"
+#include "ctr_preference_switch.h"
+#include "ctr_metal_menu.h"
+#include "art.h"
+#include "obj_types.h"
+#include "color.h"
+#include "text_font.h"
+#include "stat.h"
 #include "ctr_scene_gate.h"
 #include "o3ds_v9_options.h"
 
@@ -12,6 +22,9 @@
 #include "ctr_mod_profiles.h"
 #include "ctr_rectmap.h"
 #include "ctr_main_menu_layout.h"
+#include "window_manager.h"
+#include <algorithm>
+#include <cmath>
 //#include "ctr_sys.h"
 
 #include "vshader_shbin.h"
@@ -262,12 +275,247 @@ inline void drawRect(const float subTexX, const float subTexY, const float subTe
     _drawRect(texW, texH, subTexX, subTexY, subTexW, subTexH, newPosX, posY, newWidth, height);
 }
 
+// Keep the two rows close to their original aspect ratio; do not sample
+// outside the 640x480 framebuffer. Status badges occupy their own strip.
+static void alternativeHudTiles(rectMap_t (&tiles)[3])
+{
+    const float row = getIndicatorSlotNum() > 0 ? 100.f : 120.f;
+    tiles[0] = {0, 380, 206, 100, 0, row, 253, row};
+    tiles[1] = {520, 380, 120, 100, 253, row, 147, row};
+    tiles[2] = {206, 380, 314, 100, 0, 0, 400, row};
+}
+static void drawAlternativeHud()
+{
+    rectMap_t tiles[3]; alternativeHudTiles(tiles);
+    for (const auto& r : tiles)
+        drawRect(r.src_x,r.src_y,r.src_w,r.src_h,r.dst_x,r.dst_y,r.dst_w,r.dst_h);
+    for (int i = 0; i < getIndicatorSlotNum() && i < numRectsInMap[DISPLAY_GUI_INDICATOR]; ++i) {
+        const auto* r = rectMaps[DISPLAY_GUI_INDICATOR][i];
+        drawRect(r->src_x,r->src_y,r->src_w,r->src_h,r->dst_x*1.25f,r->dst_y,r->dst_w*1.25f,r->dst_h);
+    }
+}
+// Renderer-only overlay on the RGB staging texture, never on the engine's
+// indexed framebuffer. Restore the old rows when focus moves or a menu opens.
+// This uses the normal textured draw path on both screens (no C2D state switch).
+static ctr_hud::Focus lastHudFocus{};
+static ctr_hud::Focus currentHudFocus(int width, int height)
+{
+    Rect r; bool round = false;
+    if (!ctrAlternativeControls() || ctr_rectMap.active != DISPLAY_FIELD ||
+        !ctrGetFocusedButtonRect(&r, &round)) return {};
+    ctr_hud::Focus f{r.left, r.top, r.right, r.bottom, round, true};
+    if (!ctr_hud::valid(f, width, height)) return {};
+    return f;
+}
+
+
+// Use the otherwise unused right-hand part of the existing RGB texture.
+// No second GPU pipeline or per-frame art allocations.
+static bool paintTouchPanel(const SDL_Color* palette, bool refresh) {
+    using namespace ctr_touch;
+    static unsigned char base[320*240], pressedBase[320*240], pixels[320*240];
+    static SDL_Color oldPalette[256];
+    static bool ready=false;
+    static int oldX=999,oldY=999;
+    static bool oldDirect=false,oldRun=false;
+    int dx,dy;ctrTouchPlayState(&dx,&dy);
+    const bool direct=ctrDirectMovement(),run=ctrAlwaysRun();
+    if(!refresh&&ready&&dx==oldX&&dy==oldY&&direct==oldDirect&&run==oldRun&&!memcmp(oldPalette,palette,sizeof(oldPalette)))return false;
+    const unsigned char ivory=_colorTable[(28<<10)|(25<<5)|20];
+    auto label=[&](unsigned char* dst,const char* str,int x,int y,int w,int h,unsigned char inkColor){
+        constexpr int pitch=256, rows=64;
+        static unsigned char mask[pitch*rows];
+        const int old=fontGetCurrent();
+        fontSetCurrent(101);
+        const int tw=fontGetStringWidth(str),th=fontGetLineHeight();
+        const unsigned char black=_colorTable[0];
+        if(tw>0&&tw<pitch-2&&th>0&&th<rows&&w>2&&h>2){
+            memset(mask,black,sizeof(mask));
+            fontDrawText(mask,str,pitch-1,pitch,inkColor);
+            // Crop unused font padding; the lettering height stays consistent.
+            int l=tw,t=th,r=-1,b=-1;
+            for(int j=0;j<th;++j)for(int i=0;i<tw;++i)if(mask[j*pitch+i]!=black){l=std::min(l,i);r=std::max(r,i);t=std::min(t,j);b=std::max(b,j);}
+            if(r>=l&&b>=t){
+                const int sw=r-l+1,sh=b-t+1;
+                const int dh=std::max(1,std::min({10,h-2,(w-2)*sh/sw})),dw=std::min(w-2,std::max(1,(sw*dh+sh/2)/sh));
+                const int ox=x+(w-dw)/2,oy=y+(h-dh)/2;
+                for(int j=0;j<dh;++j)for(int i=0;i<dw;++i){
+                    bool ink=false;
+                    for(int sy=j*sh/dh;sy<std::max(j*sh/dh+1,(j+1)*sh/dh);++sy)
+                        for(int sx=i*sw/dw;sx<std::max(i*sw/dw+1,(i+1)*sw/dw);++sx)
+                            ink|=mask[(t+sy)*pitch+l+sx]!=black;
+                    if(ink){dst[(oy+j)*320+ox+i]=inkColor;}
+                }
+            }
+        }
+        fontSetCurrent(old);
+    };
+    if(!ready){
+        // Use the same original Options casing as the Pip-Boy field manual.
+        // No warm tint or palette remapping: preserve the original metal.
+        FrmImage casing, plateUp, rotary, mapFace;
+        casing.lock(buildFid(OBJ_TYPE_INTERFACE,220,0,0,0));
+        plateUp.lock(buildFid(OBJ_TYPE_INTERFACE,221,0,0,0));
+        rotary.lock(buildFid(OBJ_TYPE_INTERFACE,243,0,0,0));
+        mapFace.lock(buildFid(OBJ_TYPE_INTERFACE,13,0,0,0));
+        auto valid=[](const FrmImage& img){return img.isLocked()&&img.getWidth()>0&&img.getHeight()>0;};
+        auto steel=[](int tone){tone=std::clamp(tone,0,31);return _colorTable[(std::max(0,tone-1)<<10)|(tone<<5)|std::min(31,tone+1)];};
+        auto axis=[](int pos,int dest,int src){
+            const int cap=std::min(12,src/3);
+            if(pos<cap)return pos;
+            if(pos>=dest-cap)return src-(dest-pos);
+            return cap+(pos-cap)*(src-2*cap)/(dest-2*cap);
+        };
+        for(int j=0;j<240;++j)for(int i=0;i<320;++i){
+            if(valid(casing)) base[j*320+i]=casing.getData()[axis(j,240,casing.getHeight())*casing.getWidth()+axis(i,320,casing.getWidth())];
+            else base[j*320+i]=steel(12);
+        }
+        auto frame=[&](int x,int y,int w,int h){
+            for(int j=y;j<y+h;++j)for(int i=x;i<x+w;++i){
+                if(i<0||i>=320||j<0||j>=240)continue;
+                if(i==x||j==y)base[j*320+i]=steel(17);
+                else if(i==x+w-1||j==y+h-1)base[j*320+i]=steel(3);
+            }
+        };
+        frame(4,105,312,135);
+        frame(8,107,304,32);
+        frame(42,140,176,80);
+        frame(222,139,82,66);
+        // Little circular fasteners for the recessed control mount.
+        for(int oy:{108,236})for(int ox:{7,313}){
+            for(int j=-2;j<=2;++j)for(int i=-2;i<=2;++i)if(i*i+j*j<=5)
+                base[(oy+j)*320+ox+i]=steel(j==i?4:17);
+        }
+        // Original normal-state command artwork, with real MAP face pixels
+        // for commands that never had their own FRM in the desktop game.
+        frame(248,5,71,93);
+        for(const auto& command:commandButtons){
+            const Box& b=command.dst;
+            auto* out=base+b.y*320+b.x;
+            const int fid=ctr_original_hud::normalFid(command.action);
+            FrmImage native;
+            if(fid>=0 && native.lock(buildFid(OBJ_TYPE_INTERFACE,fid,0,0,0))) {
+                int darken=0;
+                if(command.action==ctr_touch::Inventory && ctr_original_hud::usable(mapFace))
+                    darken=std::max(0,ctr_original_hud::faceTone(native)-ctr_original_hud::faceTone(mapFace)-2);
+                if(ctr_original_hud::paint(out,320,b.w,b.h,native,false,darken))continue;
+            }
+            if(!ctr_original_hud::paint(out,320,b.w,b.h,mapFace,true))
+                ctr_original_hud::paint(out,320,b.w,b.h,plateUp);
+            label(base,command.label,b.x+5,b.y+4,b.w-10,b.h-8,ivory);
+        }
+        // Use the unmodified original preference plates and lamps. Both
+        // switch states are baked once; only touched regions are copied.
+        memcpy(pressedBase,base,sizeof(base));
+        auto drawImage=[&](unsigned char* dst,const FrmImage& img,int x,int y,int w,int h){
+            if(!valid(img))return;
+            for(int j=0;j<h;++j)for(int k=0;k<w;++k){
+                const auto v=img.getData()[(j*img.getHeight()/h)*img.getWidth()+k*img.getWidth()/w];
+                if(v)dst[(y+j)*320+x+k]=v;
+            }
+        };
+        auto makeToggle=[&](unsigned char* dst,const Box& b,const char* name,bool on){
+            auto* plate=dst+b.y*320+b.x;
+            if(!ctr_original_hud::paint(plate,320,b.w,b.h,mapFace,true))
+                drawImage(dst,plateUp,b.x,b.y,b.w,b.h);
+            const int h=b.h-4,w=h*22/25;
+            label(dst,name,b.x+5,b.y+2,b.w-w-14,b.h-4,ivory);
+            auto* out=dst+(b.y+2)*320+b.x+b.w-w-5;
+            if(!ctr_pref_switch::paint(out,320,w,h,rotary,on)) {
+                // Only used if a mod omits the genuine rotary artwork.
+                for(int j=0;j<h;++j)for(int i=0;i<w;++i) {
+                    const int dx=i-w/2,dy=j-h/2;
+                    if(dx*dx+dy*dy<=(w/2)*(w/2))
+                        out[j*320+i]=steel(std::abs(dx+(on?dy:-dy))<=1?20:4);
+                }
+            }
+        };
+        makeToggle(base,directToggle,"DIRECT",false);makeToggle(pressedBase,directToggle,"DIRECT",true);
+        makeToggle(base,runToggle,"AUTO RUN",false);makeToggle(pressedBase,runToggle,"AUTO RUN",true);
+        ready=true;
+    }
+    memcpy(pixels,base,sizeof(pixels));
+    auto toggle=[&](const Box& b,bool on){
+        if(on)for(int j=0;j<b.h;++j)memcpy(pixels+(b.y+j)*320+b.x,pressedBase+(b.y+j)*320+b.x,b.w);
+    };
+    toggle(directToggle,direct);toggle(runToggle,run);
+    // Recessed physical-style stick: a dark well, beveled steel rim, and
+    // concave ribbed rubber cap. Use the game palette; no luminous outline.
+    int kx=dx,ky=dy;
+    const float length=std::sqrt(float(kx*kx+ky*ky));
+    if(length>radius){kx=int(kx*radius/length);ky=int(ky*radius/length);}
+    kx=cx+kx*17/radius;ky=cy+ky*17/radius;
+    auto shade=[](int level){level=std::clamp(level,0,31);return _colorTable[(std::max(0,level-1)<<10)|(level<<5)|std::min(31,level+1)];};
+    for(int y=cy-radius;y<=cy+radius;++y)for(int x=cx-radius;x<=cx+radius;++x){
+        const int rx=x-cx,ry=y-cy,d=rx*rx+ry*ry;if(d>radius*radius)continue;
+        const int light=(-rx-ry)/9;
+        int tone=d>(radius-2)*(radius-2)?3:d>(radius-5)*(radius-5)?12+light/2:d>(radius-8)*(radius-8)?8-light/2:d>(radius-11)*(radius-11)?3:4+(ry+radius)/28;
+        // Engraved directional arrowheads inside the bezel.
+        const int ax=std::abs(rx),ay=std::abs(ry);
+        if((ay>=27&&ay<=32&&ax<=32-ay)||(ax>=27&&ax<=32&&ay<=32-ax))tone=13;
+        const int ux=x-kx,uy=y-ky,k=ux*ux+uy*uy;
+        if(k<=22*22){
+            const int capLight=(-ux-uy)/7;
+            tone=k>=20*20?3:k>=17*17?9+capLight/2:k>=13*13?7+capLight/2:6+std::min(3,k/55)-capLight/3;
+            if(k<17*17&&k>32&&((ux+32)%4==0)&&((uy+32)%4==0))tone-=2;
+        }
+        pixels[y*320+x]=shade(tone);
+    }
+    for(int y=0;y<240;++y)for(int x=0;x<320;++x){const auto c=palette[pixels[y*320+x]];auto* dest=renderTextureData+y*renderTextureStride+(640+x)*3;dest[0]=c.b;dest[1]=c.g;dest[2]=c.r;}
+    memcpy(oldPalette,palette,sizeof(oldPalette));oldX=dx;oldY=dy;oldDirect=direct;oldRun=run;return true;
+}
+
+// Contrast pass for the live CRT only. The source framebuffer is untouched,
+// and the duplicate fits in the unused lower-right region of the existing texture.
+static void paintTouchMonitor(const SDL_Surface* surface)
+{
+    const auto* pixels=static_cast<const unsigned char*>(surface->pixels);
+    const auto* palette=surface->format->palette->colors;
+    for(int y=0;y<100;++y)for(int x=0;x<206;++x){
+        auto c=palette[pixels[(380+y)*surface->pitch+x]];
+        if(x>=23&&x<190&&y>=24&&y<84){
+            // Green text is left at the original palette brightness; dim the
+            // gray CRT background while preserving its original texture.
+            if(!(int(c.g)>int(c.r)+16 && int(c.g)>int(c.b)+16)){
+                c.r=c.r/4;c.g=c.g/3;c.b=c.b/5;
+            }
+        }
+        auto* out=renderTextureData+(240+y)*renderTextureStride+(640+x)*3;
+        out[0]=c.b;out[1]=c.g;out[2]=c.r;
+    }
+}
+
 bool drawRects()
 {
     if (!beginRender(false)) return false;
     drawTopRenderTarget(0x000000);
+    if(ctrTouchPlay()&&isGameplayRectMap(ctr_rectMap.active)) {
+        const auto* r=rectMaps[DISPLAY_FIELD][0];
+        drawRect(r->src_x,r->src_y,r->src_w,r->src_h,0,0,400,240);
+        drawBottomRenderTarget(0x000000);
+        drawRect(640,0,320,240,0,0,320,240);
+        for(const auto& tile:ctr_touch::hudTiles) {
+            const auto& a=tile.src; const auto& b=tile.dst;
+            if(a.x==0&&a.y==380)drawRect(640,240,a.w,a.h,b.x,240-b.y-b.h,b.w,b.h);
+            else drawRect(a.x,a.y,a.w,a.h,b.x,240-b.y-b.h,b.w,b.h);
+        }
+        finishRender();return true;
+    }
 
-    switch (ctr_rectMap.active)
+    if (ctrAlternativeControls() && isAlternativeTopPanel(ctr_rectMap.active)) {
+        const auto r = alternativeTopPanelRect(ctr_rectMap.active);
+        drawRect(r.src_x,r.src_y,r.src_w,r.src_h,r.dst_x,r.dst_y,r.dst_w,r.dst_h);
+        drawBottomRenderTarget(0x000000);
+        drawFrameRect(); // Original metal touchpad backdrop; no duplicate menu.
+        finishRender();
+        return true;
+    }
+    const bool inventoryOnTop = ctrAlternativeControls() &&
+        (ctr_rectMap.active == DISPLAY_INVENTORY || ctr_rectMap.active == DISPLAY_INVENTORY_USE ||
+         ctr_rectMap.active == DISPLAY_INVENTORY_LOOT || ctr_rectMap.active == DISPLAY_INVENTORY_TRADE);
+    if (inventoryOnTop) {
+        drawRect(0, 0, 640, 480, 40, 0, 320, 240);
+    } else switch (ctr_rectMap.active)
     {
         case DISPLAY_SPLASH:
             break;
@@ -324,7 +572,20 @@ bool drawRects()
             }
             break;
 
+        case DISPLAY_PAUSE:
+            // The pause menu is already interactive on the lower screen.
+            if (ctrAlternativeControls()) break;
+            drawRect(rectMaps[DISPLAY_FULL][0]->src_x, rectMaps[DISPLAY_FULL][0]->src_y,
+                rectMaps[DISPLAY_FULL][0]->src_w, rectMaps[DISPLAY_FULL][0]->src_h,
+                40+rectMaps[DISPLAY_FULL][0]->dst_x, rectMaps[DISPLAY_FULL][0]->dst_y,
+                rectMaps[DISPLAY_FULL][0]->dst_w, rectMaps[DISPLAY_FULL][0]->dst_h);
+            break;
+
         case DISPLAY_FIELD:
+            if (ctrAlternativeControls()) {
+                drawAlternativeHud();
+                break;
+            }
             for (int i = 0; i < numRectsInMap[DISPLAY_GUI]; i++) {
                 drawRect(rectMaps[DISPLAY_GUI][i]->src_x, rectMaps[DISPLAY_GUI][i]->src_y,
                         rectMaps[DISPLAY_GUI][i]->src_w, rectMaps[DISPLAY_GUI][i]->src_h,
@@ -658,15 +919,28 @@ void ctr_gfx_draw(SDL_Surface* gSdlSurface)
     }
     uint32_t start = profileEnabled ? SDL_GetTicks() : 0;
     if (profileEnabled && profileFrames == 0) profileStart = start;
+    const auto hudFocus = currentHudFocus(gSdlSurface->w, gSdlSurface->h);
+    if (!(hudFocus == lastHudFocus)) {
+        if (lastHudFocus.active) renderRows.markRowsDirty(lastHudFocus.top, lastHudFocus.bottom);
+        if (hudFocus.active) renderRows.markRowsDirty(hudFocus.top, hudFocus.bottom);
+        sceneValid = false;
+        lastHudFocus = hudFocus;
+    }
     int convertedRows = renderRows.update(
         static_cast<const uint8_t*>(gSdlSurface->pixels), gSdlSurface->pitch,
         gSdlSurface->w, gSdlSurface->h, gSdlSurface->format->palette->colors,
         renderTextureData, renderTextureStride, forceFullUpload, o3dsV9FastRender());
+    if (convertedRows && hudFocus.active)
+        ctr_hud::paint(renderTextureData, renderTextureStride, gSdlSurface->w, gSdlSurface->h, hudFocus);
+    const bool touchPanelChanged=ctrTouchPlay()&&isGameplayRectMap(ctr_rectMap.active)&&gSdlSurface->w==640&&paintTouchPanel(gSdlSurface->format->palette->colors, !sceneValid);
+    if(ctrTouchPlay()&&isGameplayRectMap(ctr_rectMap.active)&&gSdlSurface->w==640&&gSdlSurface->h>=480&&(convertedRows||touchPanelChanged))
+        paintTouchMonitor(gSdlSurface);
+    if(touchPanelChanged)sceneValid=false;
     uint32_t convertEnd = profileEnabled ? SDL_GetTicks() : 0;
 
     // Keep the existing synchronous GPU upload, byte order, and texture size.
     // The VRAM texture remains valid when only the screen layout changes.
-    if (convertedRows != 0) {
+    if (convertedRows != 0 || touchPanelChanged) {
         GSPGPU_FlushDataCache(renderTextureData, renderTextureByteCount);
         C3D_SyncDisplayTransfer((u32*)renderTextureData, GX_BUFFER_DIM(renderTextureWidth, renderTextureHeight),
             (u32*)render_tex.data, GX_BUFFER_DIM(renderTextureWidth, renderTextureHeight), TEXTURE_TRANSFER_FLAGS);
@@ -829,6 +1103,7 @@ void ctr_gfx_init()
     sceneValid = false;
     submittedFrames = 0;
     ctrModProfileStage("GPU init: begin");
+    ctrModProfileStage("Build: Beta 2.6.5 integrated HUD and options fix");
 
     u8 is2DS = 0;
     cfguInit();

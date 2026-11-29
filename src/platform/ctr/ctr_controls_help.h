@@ -5,6 +5,7 @@
 #include <array>
 #include <string>
 #include <cstring>
+#include <cstdio>
 #include "art.h"
 #include "color.h"
 #include "game.h"
@@ -21,7 +22,11 @@
 #include "window_manager.h"
 #include "ctr_gfx.h"
 #include "ctr_input.h"
+#include "ctr_cursor_speed.h"
+#include "ctr_preference_switch.h"
 #include "ctr_rectmap.h"
+#include "ctr_touch_play.h"
+#include "ctr_original_hud_buttons.h"
 
 namespace fallout {
 namespace ctr_help {
@@ -133,6 +138,36 @@ inline void buttonArt(int win,const FrmImage& image,int x,int y,int w,int h,bool
         windowFill(win,x,y,1,h,green); windowFill(win,x+w-1,y,1,h,green);
     }
 }
+// Preserve the original raised edges instead of stretching them with the face.
+inline void settingsPlate(int win,const FrmImage& art,int x,int y,int w,int h) {
+    if(!validImage(art) || art.getWidth()<3 || art.getHeight()<3) {
+        buttonArt(win,art,x,y,w,h,false);
+        return;
+    }
+    const int sw=art.getWidth(),sh=art.getHeight();
+    const int ex=std::min({4,sw/3,w/3}),ey=std::min({3,sh/3,h/3});
+    auto* dst=windowGetBuffer(win); const auto* src=art.getData();
+    for(int j=0;j<h;++j) for(int i=0;i<w;++i) {
+        const auto px=src[insetAxis(j,h,sh,ey,ey)*sw+insetAxis(i,w,sw,ex,ex)];
+        if(px!=0) dst[(y+j)*640+x+i]=px;
+    }
+}
+// Full original master-volume preference panel, without its runtime labels.
+// Keep the y axis at native scale. Stretch only the track/face horizontally;
+// the 10px side borders stay intact. Track source: x384..623, y196..207.
+inline void settingsSliderPanel(int win,const FrmImage& prefs,const FrmImage& fallback,int x,int y,int w,int h) {
+    constexpr int sx=374,sy=161,sw=260,sh=51,edge=10;
+    if(h!=sh || w<=2*edge || !validImage(prefs) || prefs.getWidth()<sx+sw || prefs.getHeight()<sy+sh) {
+        settingsPlate(win,fallback,x,y,w,h);
+        windowFill(win,x+edge,y+35,w-2*edge,12,_colorTable[0]);
+        windowFill(win,x+edge,y+40,w-2*edge,2,_colorTable[10570]);
+        return;
+    }
+    auto* dst=windowGetBuffer(win); const auto* src=prefs.getData();
+    const int stride=prefs.getWidth();
+    for(int j=0;j<h;++j) for(int i=0;i<w;++i)
+        dst[(y+j)*640+x+i]=src[(sy+j)*stride+sx+insetAxis(i,w,sw,edge,edge)];
+}
 inline bool drawCard(int win,int page,int x,int y,int w,int h) {
     FrmImage card;
     const int id=cardId(page);
@@ -151,8 +186,120 @@ inline bool drawCard(int win,int page,int x,int y,int w,int h) {
         if(ink(card.getData()[(t+j*ch/dh)*sw+l+i*cw/dw])) dst[(y+(h-dh)/2+j)*640+x+(w-dw)/2+i]=green;
     return true;
 }
+inline bool drawTouchPlayCard(int win, int x, int y) {
+    using namespace ctr_touch;
+    constexpr int width = 146;
+    constexpr int panelHeight = 90;
+    constexpr int sourceTop = 0;
+    const int panelY = y+16;
+    const auto scaleX=[](int value) { return value*width/320; };
+    const auto scaleY=[](int value) { return (value-sourceTop)*panelHeight/(240-sourceTop); };
+    FrmImage casing;
+    if (!casing.lock(buildFid(OBJ_TYPE_INTERFACE, 220, 0, 0, 0)) || !validImage(casing)) return false;
+    buttonArt(win,casing,x,panelY,width,panelHeight,false);
+    for (const auto& tile : hudTiles) {
+        const int fid = &tile==&hudTiles[WeaponTile] ? 32 : tile.previewArt;
+        if (fid<0) continue;
+        FrmImage image;
+        if (image.lock(buildFid(OBJ_TYPE_INTERFACE,fid,0,0,0))) {
+            const auto& box = tile.dst;
+            buttonArt(win,image,x+scaleX(box.x),panelY+scaleY(box.y),
+                scaleX(box.x+box.w)-scaleX(box.x),scaleY(box.y+box.h)-scaleY(box.y),false);
+        }
+    }
+    FrmImage commandPlate;
+    commandPlate.lock(buildFid(OBJ_TYPE_INTERFACE,221,0,0,0));
+    for(const auto& command:commandButtons) {
+        const Box& b=command.dst;
+        const int bx=x+scaleX(b.x),by=panelY+scaleY(b.y);
+        const int bw=scaleX(b.x+b.w)-scaleX(b.x),bh=scaleY(b.y+b.h)-scaleY(b.y);
+        buttonArt(win,commandPlate,bx,by,bw,bh,false);
+        label(win,bx,by,bw,bh,command.label,_colorTable[32747],true);
+    }
+    const int rim = _colorTable[16912], well = _colorTable[4228], cap = _colorTable[10570];
+    const int previewRadius = scaleX(radius);
+    const int previewRadiusY = radius*panelHeight/240;
+    auto* dst = windowGetBuffer(win);
+    for (int row=-previewRadiusY; row<=previewRadiusY; ++row) {
+        for (int col=-previewRadius; col<=previewRadius; ++col) {
+            const int scaledRow = row*previewRadius/previewRadiusY;
+            const int distance = scaledRow*scaledRow+col*col;
+            if (distance<=previewRadius*previewRadius) {
+                dst[(panelY+scaleY(cy)+row)*640+x+scaleX(cx)+col] =
+                    distance>(previewRadius-2)*(previewRadius-2) ? rim : distance<36 ? cap : well;
+            }
+        }
+    }
+    const int amber = _colorTable[(28<<10)|(21<<5)|8];
+    label(win,x,y,width,14,"TOUCH PLAY",amber,true);
+    label(win,x+scaleX(directToggle.x),panelY+scaleY(directToggle.y),scaleX(directToggle.w),10,"DIRECT",amber,true);
+    label(win,x+scaleX(runToggle.x),panelY+scaleY(runToggle.y),scaleX(runToggle.w),10,"AUTO RUN",amber,true);
+    label(win,x+scaleX(218),panelY+scaleY(219),scaleX(94),10,"TURN / END",amber,true);
+    return true;
+}
+// Two-screen layout thumbnails. The gameplay scene is a schematic, while
+// HUD portions use the original interface FRM and the actual Touch Play boxes.
+// Drawing directly into the modal avoids screenshots, extra files and GPU state.
+inline void presetPreview(int win,int preset,int x,int y,int w,int h,const FrmImage& hud,const FrmImage& mapFace) {
+    const bool sideBySide=h<50;
+    const int topH=sideBySide?std::min(h,(w-3)/3):(h-3)/2;
+    const int botH=sideBySide?topH:h-3-topH;
+    const int tw=std::min(w,topH*5/3),bw=std::min(w,botH*4/3);
+    const int ty=sideBySide?y+(h-topH)/2:y;
+    const int tx=sideBySide?x+(w-tw-bw-3)/2:x+(w-tw)/2;
+    const int bx=sideBySide?tx+tw+3:x+(w-bw)/2, by=sideBySide?ty:y+topH+3;
+    const int metal=_colorTable[10570],black=_colorTable[0],green=_colorTable[992];
+    auto screen=[&](int sx,int sy,int sw,int sh,bool game){
+        windowFill(win,sx,sy,sw,sh,metal);
+        windowFill(win,sx+1,sy+1,sw-2,sh-2,black);
+        if(game){
+            // Isometric ground and character marker, not a fabricated screenshot.
+            windowFill(win,sx+2,sy+2,sw-4,sh-4,_colorTable[(9<<10)|(8<<5)|5]);
+            auto* out=windowGetBuffer(win);
+            for(int j=2;j<sh-2;++j)for(int i=2;i<sw-2;++i)
+                if((i+2*j)%9==0||(i-2*j+sh*2)%9==0)out[(sy+j)*640+sx+i]=_colorTable[(12<<10)|(10<<5)|7];
+            const int mx=sx+sw/2,my=sy+sh/2;
+            windowFill(win,mx-1,my-2,3,4,_colorTable[(6<<10)|(12<<5)|23]);
+            windowFill(win,mx,my-3,1,2,_colorTable[(27<<10)|(21<<5)|10]);
+        }
+    };
+    screen(tx,ty,tw,topH,preset!=1);
+    screen(bx,by,bw,botH,preset==1);
+    const int hx=preset==1?tx+2:bx+2,hy=preset==1?ty+2:by+2;
+    const int hw=(preset==1?tw:bw)-4,hh=(preset==1?topH:botH)-4;
+    auto tile=[&](int sx,int sy,int sw,int sh,int dx,int dy,int dw,int dh){
+        if(dw<=0||dh<=0)return;
+        if(validImage(hud)&&sx>=0&&sy>=0&&sx<hud.getWidth()&&sy<hud.getHeight()) {
+            sw=std::min(sw,hud.getWidth()-sx);sh=std::min(sh,hud.getHeight()-sy);
+            auto* out=windowGetBuffer(win);const auto* in=hud.getData();const int stride=hud.getWidth();
+            for(int j=0;j<dh;++j)for(int i=0;i<dw;++i)
+                out[(dy+j)*640+dx+i]=in[(sy+j*sh/dh)*stride+sx+i*sw/dw];
+        }else windowFill(win,dx,dy,dw,dh,metal);
+    };
+    if(preset==2) {
+        using namespace ctr_touch;
+        windowFill(win,hx,hy,hw,hh,metal);
+        auto scaled=[&](const Box& b){return Box{hx+b.x*hw/320,hy+b.y*hh/240,(b.x+b.w)*hw/320-b.x*hw/320,(b.y+b.h)*hh/240-b.y*hh/240};};
+        for(const auto& t:hudTiles){const auto b=scaled(t.dst);tile(t.src.x,t.src.y-380,t.src.w,t.src.h,b.x,b.y,b.w,b.h);}
+        for(const auto& key:commandButtons){const auto b=scaled(key.dst);if(b.w>0&&b.h>0)buttonArt(win,mapFace,b.x,b.y,b.w,b.h,false);}
+        for(const auto& t:{directToggle,runToggle}){const auto b=scaled(t);if(b.w>0&&b.h>0)windowFill(win,b.x,b.y,b.w,b.h,black);}
+        const int r=std::max(1,radius*hh/240),mx=hx+cx*hw/320,my=hy+cy*hh/240;
+        auto* out=windowGetBuffer(win);
+        for(int j=-r;j<=r;++j)for(int i=-r;i<=r;++i)if(i*i+j*j<=r*r)
+            out[(my+j)*640+mx+i]=i*i+j*j<=r*r/4?metal:_colorTable[4228];
+    }else {
+        // Classic and Alternative both have the real two-row HUD, but on
+        // opposite screens. The gameplay schematic makes this unmistakable.
+        const int row=hh/2,left=hw*206/326;
+        tile(0,0,206,99,hx,hy,left,row);
+        tile(520,0,120,99,hx+left,hy,hw-left,row);
+        tile(206,0,314,99,hx,hy+row,hw,hh-row);
+    }
+    // A tiny green status strip makes the HUD visible at thumbnail size.
+    windowFill(win,hx+1,hy+1,std::max(1,hw/3),1,green);
+}
 inline void draw(int win, const FrmImage& pip, const FrmImage& panel, const FrmImage& up, const FrmImage& down,
-    const FrmImage& lampUp, const FrmImage& lampDown, int selected, int opened, int count, bool shoulder, bool stick) {
+    const FrmImage& lampUp, const FrmImage& lampDown, const FrmImage& previewHud, const FrmImage& previewMap, int selected, int opened, int count, bool shoulder, bool stick) {
     const int black=_colorTable[0], green=_colorTable[992], bright=_colorTable[32747];
     windowFill(win,0,0,640,480,black);
     pipScreen(win,pip,kTopX,0,400);
@@ -161,7 +308,18 @@ inline void draw(int win, const FrmImage& pip, const FrmImage& panel, const FrmI
     label(win,kTopX+30,31,340,15,"PIP-BOY 2000 / FIELD MANUAL",bright,true);
     windowFill(win,kTopX+30,48,340,1,green);
     label(win,kTopX+30,52,340,15,pages[opened].title,green,true);
-    const bool hasCard=drawCard(win,opened,kTopX+279,79,89,112);
+    bool hasCard=false;
+    if(opened==0) {
+        if(ctrTouchPlay()) hasCard=drawTouchPlayCard(win,kTopX+222,79);
+        if(!hasCard) {
+            // All presets have a layout picture, even before entering gameplay.
+            presetPreview(win,ctrControlPreset(),kTopX+252,76,112,116,previewHud,previewMap);
+            label(win,kTopX+252,194,112,11,ctrAlternativeControls()?"GAME BOTTOM":"GAME TOP",green,true);
+            hasCard=true;
+        }
+    } else hasCard=drawCard(win,opened,kTopX+279,79,89,112);
+    const char* touchGeneral[]={(!ctrDirectMovement()&&ctrTouchControlsSwapped())?"Touch stick: Camera":"Touch stick: Cursor",ctrDirectMovement()?"Circle Pad: Move character":ctrTouchControlsSwapped()?"Circle Pad: Cursor":"Circle Pad: Camera",ctrDirectMovement()?"D-pad / ABXY: Pan camera":"C-stick / D-pad: Pan camera","R: Interact / L: Mode","INTERACT / ACTION: R / L","Red switch by weapon: Hands","DIRECT: Circle Pad movement","AUTO RUN: Run when able"};
+    static const char* alternativeGeneral[] = {"Circle Pad: Pan camera", "Touch: Move / interact", "R / L: Left / right-click", "D-pad: HUD select / menu cursor", "A: Confirm; B: Cancel", "X: Inventory; Y: Pip-Boy", "START: Options / back", "Gameplay: Bottom screen"};
     for(int i=0;i<8;++i) {
         const char* line=pages[opened].lines[i];
         if(opened==kPageCount-1) {
@@ -171,14 +329,58 @@ inline void draw(int win, const FrmImage& pip, const FrmImage& panel, const FrmI
             if(i==3) line=stick?"C-stick panning: ENABLED":"C-stick panning: DISABLED";
             if(i==6 && !stick) line="SELECT + Up/Down: Zoom";
         }
-        label(win,kTopX+30,70+i*17,hasCard?244:340,16,line,green);
+        if (ctrTouchPlay() && opened == 0) line=touchGeneral[i];
+        if (opened==6 && ctrTouchPlay() && i==7) line="DIRECT / AUTO RUN: Touch switches";
+        if (opened==6 && !ctrTouchPlay()) {
+            if(i==4) line="Always Run: Open Options";
+            if(i==5) line="Choose Preferences";
+            if(i==6) line="Set Running to Always";
+            if(i==7) line="Select DONE to save.";
+        }
+        if (ctrTouchPlay() && opened == 1) {
+            static const char* combat[]={"Move pointer to a target","L / ACTION: Cursor mode","R / INTERACT: Use target","Red switch by weapon: Hands","AP lights above weapon","TURN: Finish your turn","END: Attempt to leave combat","Movement consumes AP"};
+            line=combat[i];
+        }
+        if (ctrTouchPlay() && opened == 3) {
+            static const char* inv[]={"Tap INV on the control panel","Touch item to select","Drag items into equip slots","Check weight and quantity","L: Change cursor mode","Use equipped items in game","Check your carry weight","Tap DONE to close inventory"};
+            line=inv[i];
+        }
+        if (opened==6 && i==3) line="Control Settings: Cursor speed";
+        if (ctrTouchPlay() && opened == 6 && i==4) line="DIRECT: Circle Pad moves";
+        if (ctrTouchPlay() && opened == 6 && i==5) line="DIRECT: ABXY pan; touch cursor";
+        if (ctrTouchPlay() && opened == 6 && i==6) line="SWAP: Used when DIRECT is off";
+        if (ctrTouchPlay() && opened == 5) {
+            if(i==0) line="Tap CHA for character stats";
+            if(i==4) line="Tap PIP for the Pip-Boy";
+        }
+
+        if (ctrTouchPlay() && opened == kPageCount-1 && i==4) line="Touch: Gameplay controls";
+        if (ctrTouchPlay() && opened == kPageCount-1 && i==5) line=ctrDirectMovement()?"Circle Pad: Move character":ctrTouchControlsSwapped()?"Circle Pad: Cursor":"Circle Pad: Camera";
+        if (ctrAlternativeControls() && opened == 0) line = alternativeGeneral[i];
+        if (ctrAlternativeControls() && opened == 1 && i == 1) line = "Tap a tile to move.";
+        if (ctrAlternativeControls() && opened == 1 && i == 3) line = "D-pad then A: Weapon button";
+        if (ctrAlternativeControls() && opened == 1 && i == 6) line = "D-pad then A: END TURN";
+        if (ctrAlternativeControls() && opened == 2 && i == 0) line = "Circle Pad: Pan map";
+        if (ctrAlternativeControls() && opened == 2 && i == 1) line = "D-pad: Select map buttons";
+        if (ctrAlternativeControls() && opened == 2 && i == 5) line = "Touch: Existing map controls";
+        if (ctrAlternativeControls() && opened == 3 && i == 0) line = "X: Open inventory";
+        if (ctrAlternativeControls() && opened == 3 && i == 1) line = "Circle Pad / D-pad: Cursor";
+        if (ctrAlternativeControls() && opened == 3 && i == 2) line = "A: Pick up item";
+        if (ctrAlternativeControls() && opened == 3 && i == 3) line = "A again: Place item";
+        if (ctrAlternativeControls() && opened == 3 && i == 4) line = "B: Cancel held item / back";
+        if (ctrAlternativeControls() && opened == 3 && i == 7) line = "L: Switch item action mode";
+        if (ctrAlternativeControls() && opened == 5 && i == 4) line = "Y: Open Pip-Boy";
+        if (ctrAlternativeControls() && opened == 5 && i == 5) line = "Circle Pad / D-pad: Cursor";
+        if (ctrAlternativeControls() && opened == kPageCount-1 && i == 4) line = "A: Confirm focused button";
+        if (ctrAlternativeControls() && opened == kPageCount-1 && i == 5) line = "Circle Pad: Pan camera";
+        if (ctrAlternativeControls() && opened == kPageCount-1 && i == 6) line = "D-pad: Select menu buttons";
+        label(win,kTopX+30,70+i*17,hasCard?(opened==0?(ctrTouchPlay()?184:218):244):340,16,line,green);
     }
     windowFill(win,kTopX+30,207,340,1,green);
     // Physical buttons on metal casing, with the original Pip-Boy red
     // switches. No CRT artwork or green display on the touchscreen.
     controlPanel(win,panel);
-    buttonArt(win,up,kBottomX+50,kBottomY+6,220,24,false);
-    label(win,kBottomX+55,kBottomY+10,210,16,"FIELD MANUAL / CONTROLS",_colorTable[18979],true);
+    label(win,kBottomX+12,kBottomY+10,296,16,ctrTouchPlay()?"TOUCH PLAY":ctrAlternativeControls()?"ALTERNATIVE CONTROLS":"CLASSIC CONTROLS",_colorTable[18979],true);
     for(int i=0;i<=count;++i) {
         const auto r=choiceRect(i,count); const bool sel=i==selected;
         buttonArt(win,sel && validImage(down)?down:up,kBottomX+r.x,kBottomY+r.y,r.w,r.h,false);
@@ -190,7 +392,7 @@ inline void draw(int win, const FrmImage& pip, const FrmImage& panel, const FrmI
         }
         label(win,kBottomX+r.x+30,kBottomY+r.y+7,r.w-36,16,i==count?"BACK":pages[i].button,sel?green:_colorTable[18979],true);
     }
-    label(win,kBottomX+12,kBottomY+219,296,12,"A: OPEN   B: BACK",bright,true);
+    label(win,kBottomX+12,kBottomY+219,296,12,ctrTouchPlay()?"TOUCH | TAP PAGE / BACK":ctrAlternativeControls()?"ALT | A: OPEN   B: BACK":"CLASSIC | A: OPEN   B: BACK",bright,true);
     windowRefresh(win); ctr_gfx_invalidate();
 }
 } // namespace ctr_help
@@ -199,6 +401,7 @@ inline void ctrControlsHelpMenu() {
     using namespace ctr_help;
     if (screenGetWidth()!=640 || screenGetHeight()!=480) return;
     const auto previousLayout=ctr_rectMap.main;
+    const bool previousPreset=ctrAlternativeControls();
     const auto previousMode=ctr_input.mode;
     const bool hidden=cursorIsHidden();
     int mx,my; mouseGetPosition(&mx,&my);
@@ -208,20 +411,22 @@ inline void ctrControlsHelpMenu() {
     ctr_input.mode=DISPLAY_MODE_ADAPT;
     setActiveRectMap(DISPLAY_CONTROLS_HELP);
     ctr_input_sync_help_buttons();
-    FrmImage background,panel,up,down,lampUp,lampDown;
+    FrmImage background,panel,up,down,lampUp,lampDown,previewHud,previewMap;
     background.lock(buildFid(OBJ_TYPE_INTERFACE,127,0,0,0));
     panel.lock(buildFid(OBJ_TYPE_INTERFACE,220,0,0,0));
     up.lock(buildFid(OBJ_TYPE_INTERFACE,221,0,0,0));
     down.lock(buildFid(OBJ_TYPE_INTERFACE,222,0,0,0));
     lampUp.lock(buildFid(OBJ_TYPE_INTERFACE,8,0,0,0));
     lampDown.lock(buildFid(OBJ_TYPE_INTERFACE,9,0,0,0));
+    previewHud.lock(buildFid(OBJ_TYPE_INTERFACE,16,0,0,0));
+    previewMap.lock(buildFid(OBJ_TYPE_INTERFACE,13,0,0,0));
     bool model, shoulder, stick;
     ctr_input_get_new_controls(&model,&shoulder,&stick);
     const int count=model?kPageCount:kPageCount-1;
     int selected=0,opened=0;
     bool done=false;
     u32 previous=ctr_input.frame.kHeld;
-    draw(win,background,panel,up,down,lampUp,lampDown,selected,opened,count,shoulder,stick);
+    draw(win,background,panel,up,down,lampUp,lampDown,previewHud,previewMap,selected,opened,count,shoulder,stick);
     while(!done && _game_user_wants_to_quit==0) {
         sharedFpsLimiter.mark();
         const int key=inputGetInput();
@@ -242,7 +447,7 @@ inline void ctrControlsHelpMenu() {
         }
         // This menu consumes its own touch; do not replay taps in the parent.
         Gesture gesture; while(touch_get_gesture(&gesture)) {}
-        if(oldSelected!=selected || oldOpened!=opened) draw(win,background,panel,up,down,lampUp,lampDown,selected,opened,count,shoulder,stick);
+        if(oldSelected!=selected || oldOpened!=opened) draw(win,background,panel,up,down,lampUp,lampDown,previewHud,previewMap,selected,opened,count,shoulder,stick);
         renderPresent(); sharedFpsLimiter.throttle();
     }
     // Keep the modal active until the closing tap/button is released.
@@ -252,13 +457,166 @@ inline void ctrControlsHelpMenu() {
         renderPresent(); sharedFpsLimiter.throttle();
     }
     ctr_input_sync_help_buttons();
-    background.unlock(); panel.unlock(); up.unlock(); down.unlock(); lampUp.unlock(); lampDown.unlock();
+    background.unlock(); panel.unlock(); up.unlock(); down.unlock(); lampUp.unlock(); lampDown.unlock(); previewHud.unlock(); previewMap.unlock();
     windowDestroy(win);
     ctr_input.mode=previousMode;
-    setActiveRectMap(previousLayout);
+    setActiveRectMap(previousPreset != ctrAlternativeControls() && isGameplayRectMap(previousLayout) ? DISPLAY_GUI : previousLayout);
     _mouse_set_position(mx,my);
     if(!hidden) mouseShowCursor();
     ctr_gfx_invalidate();
+}
+
+// Separate settings modal, sharing the field manual's original FRM artwork.
+inline void ctrControlSettingsMenu() {
+    using namespace ctr_help;
+    if (screenGetWidth()!=640 || screenGetHeight()!=480) return;
+    const auto previousLayout=ctr_rectMap.main;
+    const auto previousMode=ctr_input.mode;
+    const int previousPreset=ctrControlPreset(); const bool hidden=cursorIsHidden();
+    int mx,my; mouseGetPosition(&mx,&my);
+    const int win=windowCreate(0,0,640,480,_colorTable[0],WINDOW_MODAL|WINDOW_MOVE_ON_TOP);
+    if(win<0) return;
+    mouseHideCursor();
+    ctr_input.mode=DISPLAY_MODE_ADAPT;
+    setActiveRectMap(DISPLAY_CONTROLS_HELP);
+    ctr_input_sync_help_buttons();
+    FrmImage background,panel,up,down,lampUp,lampDown,rotary,previewHud,previewMap,prefs,sliderOff,sliderOn;
+    background.lock(buildFid(OBJ_TYPE_INTERFACE,127,0,0,0));
+    panel.lock(buildFid(OBJ_TYPE_INTERFACE,220,0,0,0));
+    up.lock(buildFid(OBJ_TYPE_INTERFACE,221,0,0,0));
+    down.lock(buildFid(OBJ_TYPE_INTERFACE,222,0,0,0));
+    lampUp.lock(buildFid(OBJ_TYPE_INTERFACE,8,0,0,0));
+    lampDown.lock(buildFid(OBJ_TYPE_INTERFACE,9,0,0,0));
+    rotary.lock(buildFid(OBJ_TYPE_INTERFACE,243,0,0,0));
+    previewHud.lock(buildFid(OBJ_TYPE_INTERFACE,16,0,0,0));
+    previewMap.lock(buildFid(OBJ_TYPE_INTERFACE,13,0,0,0));
+    // Same preference background and inactive/active slider knobs as preferences.cc.
+    prefs.lock(buildFid(OBJ_TYPE_INTERFACE,240,0,0,0));
+    sliderOff.lock(buildFid(OBJ_TYPE_INTERFACE,241,0,0,0));
+    sliderOn.lock(buildFid(OBJ_TYPE_INTERFACE,247,0,0,0));
+    int chosen=previousPreset; bool done=false, failed=false;
+    bool swapped=ctrTouchControlsSwapped();
+    const bool direct=ctrTouchPlay() && ctrDirectMovement();
+    int focus=chosen;
+    int speed=ctrCursorSpeedPercent(); bool speedDrag=false;
+    constexpr int speedRow=4, applyRow=5, backRow=6;
+    // Align knob coordinates with the full Preferences panel (10px border,
+    // source track 35px below its top). Keep all hit regions inside 320x240.
+    constexpr int trackX=22,trackY=184,trackW=276,knobW=21,knobH=12;
+    constexpr int sliderLeft=trackX+knobW/2,sliderRight=trackX+trackW-knobW+knobW/2;
+    constexpr Hit buttons[]={{12,25,296,32},{12,59,296,32},{12,93,296,32},{12,127,296,20},{12,149,296,51},{12,202,144,24},{164,202,144,24}};
+    const char* names[]={"CLASSIC 3DS","ALTERNATIVE 3DS","TOUCH PLAY","SWAP JOYSTICKS","CURSOR SPEED","APPLY","BACK"};
+    const char* classic[]={"Gameplay: Top screen","Touch: Interface","Circle Pad: Cursor","D-pad: Camera","R / L: Mouse clicks","A: Switch focus"};
+    const char* alt[]={"Gameplay: Bottom screen","Touch: Move / interact","Circle Pad: Camera","D-pad: Menu buttons","A: Confirm; B: Back","R / L: Mouse clicks"};
+    const char* presetNames[]={"CLASSIC 3DS","ALTERNATIVE 3DS","TOUCH PLAY"};
+    auto drawSettings=[&]() {
+        const int green=_colorTable[992], bright=_colorTable[32747];
+        windowFill(win,0,0,640,480,_colorTable[0]);
+        pipScreen(win,background,kTopX,0,400);
+        label(win,kTopX+30,31,340,15,"PIP-BOY 2000 / CONTROL SETTINGS",bright,true);
+        windowFill(win,kTopX+30,48,340,1,green);
+        label(win,kTopX+30,53,340,15,presetNames[chosen],green,true);
+        presetPreview(win,chosen,kTopX+252,74,112,106,previewHud,previewMap);
+        const char* touch[]={"Gameplay: Top screen",(!direct&&swapped)?"Touch stick: Camera":"Touch stick: Cursor",direct?"Circle Pad: Move character":swapped?"Circle Pad: Cursor":"Circle Pad: Camera",direct?"ABXY / D-pad: Camera":"C-stick / D-pad: Camera","R: Interact / L: Mode","Tap INTERACT / ACTION"};
+        for(int i=0;i<6;++i) label(win,kTopX+30,74+i*18,220,16,(chosen==2?touch:chosen==1?alt:classic)[i],green);
+        label(win,kTopX+30,188,340,14,chosen==2?"DIRECT / AUTO RUN: Touch panel":"Running: Options > Preferences",green);
+        label(win,kTopX+30,204,340,12,failed?"SAVE FAILED - CHECK SD CARD":chosen?"Experimental preset":"Original control preset",bright);
+        controlPanel(win,panel);
+        label(win,kBottomX+12,kBottomY+7,296,14,"SELECT CONTROL PRESET",_colorTable[18979],true);
+        for(int i=0;i<7;++i) {
+            const auto r=buttons[i]; const bool active=i==focus;
+            if(i==speedRow) {
+                settingsSliderPanel(win,prefs,up,kBottomX+r.x,kBottomY+r.y,r.w,r.h);
+                char title[40]; std::snprintf(title,sizeof(title),"CURSOR SPEED: %d%%",speed);
+                label(win,kBottomX+r.x+10,kBottomY+r.y+5,r.w-20,12,title,active?green:_colorTable[18979],true);
+                label(win,kBottomX+trackX+4,kBottomY+r.y+22,70,11,"SLOW",_colorTable[18979]);
+                label(win,kBottomX+125,kBottomY+r.y+22,70,11,"NORMAL",_colorTable[18979],true);
+                label(win,kBottomX+trackX+trackW-74,kBottomY+r.y+22,70,11,"FAST",_colorTable[18979],true);
+                const int knobX=ctr_cursor_speed::position(speed,sliderLeft,sliderRight)-knobW/2;
+                const auto& knob=speedDrag && validImage(sliderOn)?sliderOn:sliderOff;
+                buttonArt(win,knob,kBottomX+knobX,kBottomY+trackY,knobW,knobH,false);
+                continue;
+            }
+            settingsPlate(win,active && validImage(down)?down:up,kBottomX+r.x,kBottomY+r.y,r.w,r.h);
+            const bool setting=i==3;
+            const auto& lamp=(i<3?i==chosen:active) && validImage(lampDown)?lampDown:lampUp;
+            if(setting) {
+                auto* out=windowGetBuffer(win)+(kBottomY+r.y+2)*640+kBottomX+r.x+10;
+                ctr_pref_switch::paint(out,640,15,16,rotary,swapped);
+            } else if(validImage(lamp)) {
+                const int lw=std::min(18,lamp.getWidth());
+                const int lh=std::max(1,std::min(18,lw*lamp.getHeight()/lamp.getWidth()));
+                buttonArt(win,lamp,kBottomX+r.x+10,kBottomY+r.y+(r.h-lh)/2,lw,lh,false);
+            }
+            const char* text=i==3?(chosen!=2?"SWAP (TOUCH ONLY)":swapped?"SWAP JOYSTICKS: ON":"SWAP JOYSTICKS: OFF"):names[i];
+            if(i<3) {
+                label(win,kBottomX+r.x+32,kBottomY+r.y+4,166,12,text,active?green:_colorTable[18979]);
+                label(win,kBottomX+r.x+32,kBottomY+r.y+18,166,10,i==1?"GAME BOTTOM / HUD TOP":"GAME TOP / HUD BOTTOM",_colorTable[32747]);
+                presetPreview(win,i,kBottomX+r.x+204,kBottomY+r.y+4,86,r.h-8,previewHud,previewMap);
+            } else label(win,kBottomX+r.x+32,kBottomY+r.y+(r.h-12)/2,r.w-40,12,text,active?green:_colorTable[18979],true);
+        }
+        label(win,kBottomX+12,kBottomY+228,296,10,"D-PAD: SELECT / ADJUST   A: OK   B: BACK",bright,true);
+        windowRefresh(win); ctr_gfx_invalidate();
+    };
+    auto activate=[&](int choice) {
+        if(choice<3) { chosen=choice; focus=choice; failed=false; }
+        else if(choice==3) { if(chosen==2) swapped=!swapped; failed=false; }
+        else if(choice==speedRow) { /* D-pad left/right or drag to adjust. */ }
+        else if(choice==applyRow) { if((chosen==ctrControlPreset()&&swapped==ctrTouchControlsSwapped()&&speed==ctrCursorSpeedPercent()) || ctrSetControlPreset(chosen,swapped,speed)) done=true; else failed=true; }
+        else done=true;
+    };
+    u32 previous=ctr_input.frame.kHeld;
+    drawSettings();
+    while(!done && _game_user_wants_to_quit==0) {
+        sharedFpsLimiter.mark();
+        const int key=inputGetInput();
+        const u32 held=ctr_input.frame.kHeld, pressed=held & ~previous; previous=held;
+        const int oldFocus=focus; const int oldChosen=chosen; const bool oldFailed=failed; const bool oldSwapped=swapped;
+        const int oldSpeed=speed; const bool oldDrag=speedDrag;
+        if(pressed & KEY_DUP) focus=focus>=applyRow?speedRow:std::max(0,focus-1);
+        if(pressed & KEY_DDOWN) focus=focus>=applyRow?focus:std::min(applyRow,focus+1);
+        if(focus==speedRow) {
+            if(pressed & KEY_DLEFT) speed=ctr_cursor_speed::normalize(speed-ctr_cursor_speed::increment);
+            if(pressed & KEY_DRIGHT) speed=ctr_cursor_speed::normalize(speed+ctr_cursor_speed::increment);
+        } else if(focus>=applyRow) {
+            if(pressed & KEY_DLEFT) focus=applyRow;
+            if(pressed & KEY_DRIGHT) focus=backRow;
+        }
+        if((pressed & KEY_A) || key==KEY_RETURN) activate(focus);
+        if((pressed & KEY_B) || key==KEY_ESCAPE) done=true;
+        int x,y;
+        const auto contains=[](const Hit& r,int px,int py){return px>=r.x && px<r.x+r.w && py>=r.y && py<r.y+r.h;};
+        // Capture only presses that start in the slider row. Native samples
+        // keep it draggable even if SDL does not emit motion events.
+        if(!done && (held & KEY_TOUCH)) {
+            touchPosition pos; hidTouchRead(&pos);
+            if((pressed & KEY_TOUCH) && contains(buttons[speedRow],pos.px,pos.py)) speedDrag=true;
+            if(speedDrag) {focus=speedRow;speed=ctr_cursor_speed::fromPosition(pos.px,sliderLeft,sliderRight);}
+        } else speedDrag=false;
+        if(!done && ctr_input_take_help_touch(&x,&y) && !speedDrag && !oldDrag) {
+            for(int i=0;i<7;++i) {
+                if(!contains(buttons[i],x,y)) continue;
+                focus=i;
+                if(i==speedRow) {
+                    speed=ctr_cursor_speed::fromPosition(x,sliderLeft,sliderRight);
+                    speedDrag=(held & KEY_TOUCH)!=0;
+                } else activate(i);
+                break;
+            }
+        }
+        Gesture gesture; while(touch_get_gesture(&gesture)) {}
+        if(!done && (oldFocus!=focus || oldChosen!=chosen || oldFailed!=failed || oldSwapped!=swapped || oldSpeed!=speed || oldDrag!=speedDrag)) drawSettings();
+        renderPresent(); sharedFpsLimiter.throttle();
+    }
+    while(_game_user_wants_to_quit==0 && (ctr_input.frame.kHeld & (KEY_TOUCH|KEY_A|KEY_B))) {
+        sharedFpsLimiter.mark(); inputGetInput(); Gesture gesture; while(touch_get_gesture(&gesture)) {}
+        renderPresent(); sharedFpsLimiter.throttle();
+    }
+    ctr_input_sync_help_buttons();
+    background.unlock(); panel.unlock(); up.unlock(); down.unlock(); lampUp.unlock(); lampDown.unlock(); rotary.unlock(); previewHud.unlock(); previewMap.unlock(); prefs.unlock(); sliderOff.unlock(); sliderOn.unlock();
+    windowDestroy(win); ctr_input.mode=previousMode;
+    setActiveRectMap(previousPreset != ctrControlPreset() && isGameplayRectMap(previousLayout) ? DISPLAY_GUI : previousLayout);
+    _mouse_set_position(mx,my); if(!hidden) mouseShowCursor(); ctr_gfx_invalidate();
 }
 } // namespace fallout
 #endif

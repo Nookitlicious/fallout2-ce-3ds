@@ -1,14 +1,25 @@
 #include <string.h>
 #include <stdio.h>
 #include <algorithm>
+#include <cmath>
+#include "settings.h"
+#include "critter.h"
 
 #include "ctr_input.h"
+#include "ctr_cursor_speed.h"
 #include "ctr_mod_profiles.h"
 #include "game.h"
 #include "ctr_gfx.h"
 #include "ctr_rectmap.h"
 #include "ctr_main_menu_layout.h"
 #include "ctr_new_controls.h"
+#include "ctr_touch_play.h"
+#include "game_mouse.h"
+#include "animation.h"
+#include "object.h"
+#include "tile.h"
+#include "combat.h"
+#include "interface.h"
 //#include "ctr_sys.h"
 
 #include "platform_compat.h"
@@ -20,6 +31,7 @@
 #include "kb.h"
 #include "character_editor.h"
 #include "mouse.h"
+#include "window_manager.h"
 #include "touch.h"
 #include "debug.h"
 
@@ -54,9 +66,86 @@ static u8 key_combi_flags = FLAG_NONE;
 static u32 oldpad = 0;
 static bool scaled_rect_top = false;
 static int cursorDivisor = 10;
+static int cursorSpeedPercent = ctr_cursor_speed::normal;
+int ctrCursorSpeedPercent() { return cursorSpeedPercent; }
 static float previousSliderState = -1.0f;
 static float manualScaleFactor = 0.0f;
 static bool newModel = false;
+static bool alternativeControls = false;
+static bool touchPlay = false;
+static bool touchSwapped = false;
+static bool directMovement = false, alwaysRun = false;
+static int touchDx=0, touchDy=0;
+static int touchStartX=0, touchStartY=0, touchLastX=0, touchLastY=0;
+static bool touchNativeHeld=false, touchPanelWasActive=false, touchWaitForRelease=false;
+static ctr_touch::Action touchCapture=ctr_touch::None, touchPending=ctr_touch::None;
+static bool touchOwned=false, touchClickDown=false, touchRestorePointer=false;
+static int touchSavedX=320,touchSavedY=190;
+static int touchHudX=0, touchHudY=0;
+bool ctrTouchPlay() {return touchPlay;}
+int ctrControlPreset() {return touchPlay?2:alternativeControls?1:0;}
+bool ctrTouchControlsSwapped() {return touchSwapped;}
+bool ctrDirectMovement() {return touchPlay && directMovement;}
+bool ctrAlwaysRun() {return touchPlay && alwaysRun;}
+void ctrTouchPlayState(int* dx,int* dy) {*dx=touchDx;*dy=touchDy;}
+
+// Keep the gameplay pointer in bottom-screen coordinates across modal menus.
+static bool altFieldLastFrame = false;
+static float altCursorU = .5f, altCursorV = .5f;
+static unsigned int altNextNav = 0;
+static int altNavX = 0, altNavY = 0;
+
+static void altRememberCursor() {
+    const auto* v = rectMaps[DISPLAY_FIELD][0];
+    int x,y; mouseGetPosition(&x,&y);
+    if (x >= v->src_x && x < v->src_x+v->src_w && y >= v->src_y && y < v->src_y+v->src_h && y<380) {
+        altCursorU = (x-v->src_x)/v->src_w;
+        altCursorV = (y-v->src_y)/v->src_h;
+    }
+}
+static void altRestoreCursor() {
+    const auto* v = rectMaps[DISPLAY_FIELD][0];
+    const int left = std::max(1, int(v->src_x));
+    const int top = std::max(1, int(v->src_y));
+    const int right = std::max(left, std::min(638, int(v->src_x+v->src_w)-1));
+    const int bottom = std::max(top, std::min(379, int(v->src_y+v->src_h)-1));
+    int x=std::clamp(int(v->src_x+altCursorU*v->src_w+.5f),left,right);
+    int y=std::clamp(int(v->src_y+altCursorV*v->src_h+.5f),top,bottom);
+    int oldX,oldY; mouseGetPosition(&oldX,&oldY);
+    if (x!=oldX || y!=oldY) {
+        mouseHideCursor(); _mouse_set_position(x,y); mouseShowCursor();
+    }
+}
+void ctrRememberAlternativeCursor() {
+    if (alternativeControls && isGameplayRectMap(ctr_rectMap.active)) altRememberCursor();
+}
+
+static const char* controlPresetPath = "sdmc:/3ds/fallout2/control-preset.txt";
+bool ctrAlternativeControls() { return alternativeControls; }
+bool ctrSetAlternativeControls(bool enabled) {return ctrSetControlPreset(enabled?1:0);}
+bool ctrSetControlPreset(int preset) {return ctrSetControlPreset(preset,touchSwapped);}
+bool ctrSetControlPreset(int preset,bool swapped) {return ctrSetControlPreset(preset,swapped,directMovement,alwaysRun);}
+static bool saveControlPreset(int preset,bool swapped,bool direct,bool run,int speed) {
+    if(preset<0||preset>2)return false;
+    speed=ctr_cursor_speed::normalize(speed);
+    FILE* file = fopen(controlPresetPath, "w");
+    if (!file) return false;
+    const bool wrote = fprintf(file,"%s\n%s\n%s\n%s\ncursor-speed=%d\n",preset==2?"touch":preset==1?"alternative":"classic",swapped?"swapped":"normal",direct?"direct":"cursor",run?"run":"normal-speed",speed) >= 0;
+    const bool closed = fclose(file) == 0;
+    if (!wrote || !closed) return false;
+    alternativeControls = preset==1; touchPlay=preset==2;
+    directMovement=direct; alwaysRun=run; cursorSpeedPercent=speed;
+    touchSwapped=swapped; touchDx=touchDy=0; touchCapture=touchPending=ctr_touch::None; touchOwned=touchClickDown=touchRestorePointer=false;
+    altFieldLastFrame = false; altCursorU = altCursorV = .5f;
+    ctr_gfx_invalidate();
+    return true;
+}
+bool ctrSetControlPreset(int preset,bool swapped,bool direct,bool run) {
+    return saveControlPreset(preset,swapped,direct,run,cursorSpeedPercent);
+}
+bool ctrSetControlPreset(int preset,bool swapped,int speedPercent) {
+    return saveControlPreset(preset,swapped,directMovement,alwaysRun,speedPercent);
+}
 static int newShoulderZoom = 1;
 static int newCStickPan = 1;
 
@@ -129,6 +218,20 @@ void input_touch_to_texture(rectMap_e rectmap, int touch_x, int touch_y, int *or
 
 void ctr_input_get_touch(int *newX, int *newY)
 {
+    if (alternativeControls && isGameplayRectMap(ctr_rectMap.active)) {
+        const auto* v=rectMaps[DISPLAY_FIELD][0];
+        const float u=std::clamp((ctr_input.frame.touchX-v->dst_x)/v->dst_w,0.f,.999f);
+        const float t=std::clamp((ctr_input.frame.touchY-(240-v->dst_y-v->dst_h))/v->dst_h,0.f,.999f);
+        *newX=std::clamp(int(v->src_x+u*v->src_w),1,638);
+        *newY=std::clamp(int(v->src_y+t*v->src_h),1,379);
+        return;
+    }
+    if (alternativeControls && isAlternativeTopPanel(ctr_rectMap.active)) {
+        const auto r = alternativeTopPanelRect(ctr_rectMap.active);
+        *newX = int(r.src_x) + std::clamp(ctr_input.frame.touchX,0,319)*int(r.src_w)/320;
+        *newY = int(r.src_y) + std::clamp(ctr_input.frame.touchY,0,239)*int(r.src_h)/240;
+        return;
+    }
     switch (ctr_rectMap.active)
     {
         case DISPLAY_WORLDMAP:
@@ -208,22 +311,87 @@ void ctr_input_get_touch(int *newX, int *newY)
 static bool menuQuitEnabled = false;
 void ctr_input_set_menu_quit(bool enabled) { menuQuitEnabled = enabled; }
 
+// Touch Play uses the physical 320x240 touchscreen. SDL remains a fallback
+// for taps that begin and end between two native samples.
+static void touchPanelBegin(int x,int y)
+{
+    touchOwned=true;
+    touchStartX=touchLastX=x; touchStartY=touchLastY=y;
+    touchCapture=ctr_touch::hit(x,y);
+    touchDx=touchDy=0;
+    if(touchCapture==ctr_touch::Stick) {
+        touchDx=x-ctr_touch::cx; touchDy=y-ctr_touch::cy;
+    } else if((touchCapture==ctr_touch::Hud || touchCapture==ctr_touch::EndTurn || touchCapture==ctr_touch::EndCombat)
+        && !ctr_touch::hudSource(x,y,touchHudX,touchHudY)) touchCapture=ctr_touch::None;
+}
+
+static void touchPanelMove(int x,int y)
+{
+    touchLastX=x; touchLastY=y;
+    if(touchCapture==ctr_touch::Stick) {
+        touchDx=std::clamp(x-ctr_touch::cx,-ctr_touch::radius,ctr_touch::radius);
+        touchDy=std::clamp(y-ctr_touch::cy,-ctr_touch::radius,ctr_touch::radius);
+    }
+}
+
+static void touchPanelEnd(bool activate)
+{
+    if(touchOwned && activate && touchCapture!=ctr_touch::None && touchCapture!=ctr_touch::Stick
+        && touchCapture==ctr_touch::hit(touchLastX,touchLastY)) {
+        const bool hudTap=touchCapture!=ctr_touch::Hud
+            || (std::abs(touchLastX-touchStartX)<=8 && std::abs(touchLastY-touchStartY)<=8);
+        if(hudTap) touchPending=touchCapture;
+    }
+    touchCapture=ctr_touch::None; touchDx=touchDy=0; touchOwned=false;
+}
+
 void ctr_input_process(void)
 {
+    const bool panel=touchPlay && isGameplayRectMap(ctr_rectMap.active);
+    if(panel!=touchPanelWasActive) {
+        // A touch that opened/closed a menu must not activate the next screen.
+        touchWaitForRelease=touchNativeHeld || touchOwned;
+        touchPanelEnd(false); touchPending=ctr_touch::None;
+        touch_reset_gestures();
+        touchPanelWasActive=panel;
+    }
     SDL_Event e;
+    bool releasedBySdl=false;
     while (SDL_PollEvent(&e)) {
-        if ((ctr_input.input == INPUT_TOUCH) &&
-                (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERUP || e.type == SDL_FINGERMOTION)) {
+        const bool finger=e.type==SDL_FINGERDOWN || e.type==SDL_FINGERUP || e.type==SDL_FINGERMOTION;
+        if ((ctr_input.input == INPUT_TOUCH) && finger) {
             float touchX = e.tfinger.x * 320;
             float touchY = e.tfinger.y * 240;
-
             offsetX = touchX * MAX_OFFSET / 320;
             offsetY = 240 - (touchY * MAX_OFFSET / 240);
-
             ctr_input.frame.touchX = touchX;
             ctr_input.frame.touchY = touchY;
         }
-
+        if(finger && touchWaitForRelease) {
+            if(e.type==SDL_FINGERUP) touchWaitForRelease=false;
+            continue;
+        }
+        if(finger && panel) {
+            const int x=std::clamp(int(e.tfinger.x*320),0,319);
+            const int y=std::clamp(int(e.tfinger.y*240),0,239);
+            if(e.type==SDL_FINGERDOWN) {
+                // Prefer native pixel coordinates for a currently held stylus.
+                if(!touchOwned) {
+                    if(hidKeysHeld() & KEY_TOUCH) {
+                        touchPosition pos; hidTouchRead(&pos);
+                        touchPanelBegin(std::clamp(int(pos.px),0,319),std::clamp(int(pos.py),0,239));
+                    } else touchPanelBegin(x,y);
+                }
+            } else if(e.type==SDL_FINGERMOTION) {
+                // Native samples own an active native touch; avoid a release
+                // event's zeroed coordinates being mistaken for a drag.
+                if(touchOwned && !touchNativeHeld) touchPanelMove(x,y);
+            } else {
+                touchPanelEnd(true);
+                releasedBySdl=true;
+            }
+            continue;
+        }
         switch (e.type) {
         case SDL_FINGERDOWN:
             if (ctr_rectMap.active == DISPLAY_CONTROLS_HELP) {
@@ -250,9 +418,24 @@ void ctr_input_process(void)
             break;
         }
     }
-    touch_process_gesture();
-
     ctr_input.frame.kHeld = hidKeysHeld();
+    const bool nativeHeld=(ctr_input.frame.kHeld & KEY_TOUCH)!=0;
+    if(panel) {
+        if(touchWaitForRelease) {
+            if(!nativeHeld) touchWaitForRelease=false;
+        } else if(nativeHeld && !releasedBySdl) {
+            touchPosition pos; hidTouchRead(&pos);
+            const int x=std::clamp(int(pos.px),0,319), y=std::clamp(int(pos.py),0,239);
+            if(!touchOwned) touchPanelBegin(x,y);
+            else touchPanelMove(x,y);
+        } else if(!nativeHeld && touchNativeHeld && touchOwned) {
+            touchPanelEnd(true);
+        }
+    } else {
+        if(!nativeHeld) touchWaitForRelease=false;
+        touch_process_gesture();
+    }
+    touchNativeHeld=nativeHeld;
 
     if ((ctr_rectMap.active == DISPLAY_FIELD) || (ctr_rectMap.active == DISPLAY_GUI)) {
         float scaleFactorToUse;
@@ -272,10 +455,13 @@ void ctr_input_process(void)
         scaled_rect_top = (ctr_rectMap.active == DISPLAY_GUI);
 
         if (setRectMapScaled(scaled_rect_top, scaleFactorToUse) == 0) {
-            mouseHideCursor();
-            _mouse_set_position(offsetX_field + (rectMaps[DISPLAY_FIELD][0]->src_w / 2),
-                    offsetY_field + (rectMaps[DISPLAY_FIELD][0]->src_h / 2));
-            mouseShowCursor();
+            if (alternativeControls) altRestoreCursor();
+            else {
+                mouseHideCursor();
+                _mouse_set_position(offsetX_field + (rectMaps[DISPLAY_FIELD][0]->src_w / 2),
+                        offsetY_field + (rectMaps[DISPLAY_FIELD][0]->src_h / 2));
+                mouseShowCursor();
+            }
         }
     }
 }
@@ -283,6 +469,37 @@ void ctr_input_process(void)
 void input_frame_touch(void)
 {
     return;
+}
+
+// Use the native hex grid and animation queue, never alter object coordinates.
+static void directMovementFrame(int dx,int dy)
+{
+    static unsigned int lastAttempt=0;
+    if(!ctrDirectMovement() || !isGameplayRectMap(ctr_rectMap.active) || !gDude ||
+        !interfaceBarEnabled() || !critterIsActive(gDude) || (gDude->flags & OBJECT_HIDDEN)) return;
+    const int mode=GameMode::getCurrentGameMode();
+    if(mode & ~(GameMode::kCombat|GameMode::kPlayerTurn)) return;
+    if(isInCombat() && (!(mode & GameMode::kPlayerTurn) || _combat_whose_turn()!=gDude)) return;
+    if(dx*dx+dy*dy<28*28 || animationIsBusy(gDude)!=0) return;
+    const unsigned int now=getTicks();
+    if(now-lastAttempt<100u)return;
+    lastAttempt=now;
+    int x,y;
+    if(tileToScreenXY(gDude->tile,&x,&y,gDude->elevation)!=0)return;
+    int target=-1; float best=-2.f;
+    for(int rotation=0;rotation<ROTATION_COUNT;++rotation){
+        const int tile=tileGetTileInDirection(gDude->tile,rotation,1);
+        int tx,ty;
+        if(tile==gDude->tile || tileToScreenXY(tile,&tx,&ty,gDude->elevation)!=0)continue;
+        const int vx=tx-x,vy=ty-y;
+        if(!vx&&!vy)continue;
+        const float score=float(dx*vx+dy*vy)/std::sqrt(float(vx*vx+vy*vy));
+        if(score>best){best=score;target=tile;}
+    }
+    if(target<0 || _obj_blocking_at(gDude,target,gDude->elevation))return;
+    const int ap=isInCombat()?_combat_free_move+gDude->data.critter.combat.ap:-1;
+    if(isInCombat()&&ap<=0)return;
+    dudeMoveDirectToTile(target,ap,alwaysRun || settings.preferences.running);
 }
 
 void input_frame_axis(int *delta_x, int *delta_y, bool independentPan)
@@ -298,6 +515,9 @@ void input_frame_axis(int *delta_x, int *delta_y, bool independentPan)
 
         circlePosition circle;
         hidCircleRead(&circle);
+        if(ctrDirectMovement() && isGameplayRectMap(ctr_rectMap.active)){
+            directMovementFrame(circle.dx,-circle.dy);circle.dx=circle.dy=0;
+        }
 
         circlePosition cstick;
         hidCstickRead(&cstick);
@@ -319,6 +539,11 @@ void input_frame_axis(int *delta_x, int *delta_y, bool independentPan)
             moveY = 0;
         }
 
+        // Character sheet scrolling is not pointer motion.
+        if (ctr_rectMap.active != DISPLAY_CHAR) {
+            moveX=ctr_cursor_speed::scale(moveX,cursorSpeedPercent);
+            moveY=ctr_cursor_speed::scale(moveY,cursorSpeedPercent);
+        }
         if ((ctr_rectMap.active == DISPLAY_FIELD) || (ctr_rectMap.active == DISPLAY_GUI)) {
             if ((moveX != 0) || (moveY != 0)) {
                 mouseGetPosition(&x, &y);
@@ -687,15 +912,202 @@ void input_frame_buttons(int *delta_x, int *delta_y, int *buttons,
     oldpad = ctr_input.frame.kHeld;
 }
 
+static int touchPlayFrame() {
+    using namespace ctr_touch;
+    int x,y; mouseGetPosition(&x,&y);
+    auto* view=rectMaps[DISPLAY_FIELD][0];
+    // Touch and physical cursor input are independent of camera panning.
+    // Release synthetic HUD clicks before relocating the pointer.
+    auto movePointer=[&](int tx,int ty){
+        const int left=std::max(1,int(view->src_x)), top=std::max(1,int(view->src_y));
+        tx=std::clamp(tx,left,std::max(left,std::min(638,int(view->src_x+view->src_w)-1)));
+        ty=std::clamp(ty,top,std::max(top,std::min(377,int(view->src_y+view->src_h)-1)));
+        int ox,oy;mouseGetPosition(&ox,&oy);
+        if(tx!=ox||ty!=oy){mouseHideCursor();_mouse_set_position(tx,ty);mouseShowCursor();}
+    };
+    if(touchClickDown) {touchClickDown=false;_mouse_simulate_input(0,0,0);oldpad=ctr_input.frame.kHeld;return 1;}
+    if(touchRestorePointer) {movePointer(touchSavedX,touchSavedY);touchRestorePointer=false;mouseGetPosition(&x,&y);}
+    if(y>=380){movePointer(int(view->src_x+view->src_w/2),int(view->src_y+view->src_h/2));mouseGetPosition(&x,&y);}
+    circlePosition circle; hidCircleRead(&circle);
+    int px=0,py=0;
+    // D-pad also provides camera access on systems without a C-stick.
+    const ctr_new_controls::Directions pad{bool(KEY_HELD(KEY_DUP)),bool(KEY_HELD(KEY_DDOWN)),bool(KEY_HELD(KEY_DLEFT)),bool(KEY_HELD(KEY_DRIGHT))};
+    ctr_new_controls::Directions stick{false,false,false,false};
+    if(cStickPansHere()) {circlePosition c;hidCstickRead(&c);stick=ctr_new_controls::panDirections(true,false,c.dx,c.dy);}
+    if(directMovement) directMovementFrame(circle.dx,-circle.dy);
+    const auto routed=routeTouch(touchSwapped,directMovement,circle.dx,-circle.dy,touchCapture==Stick?touchDx:0,touchCapture==Stick?touchDy:0,std::max(1,cursorDivisor));
+    const ctr_new_controls::Directions primary{routed.camera.y<0,routed.camera.y>0,routed.camera.x<0,routed.camera.x>0};
+    // X/B/Y/A form the same directional diamond as the D-pad. Only
+    // repurpose them during Direct gameplay, not in menus or other presets.
+    const bool facePanning = directMovement;
+    const ctr_new_controls::Directions face{bool(KEY_HELD(KEY_X)),bool(KEY_HELD(KEY_B)),bool(KEY_HELD(KEY_Y)),bool(KEY_HELD(KEY_A))};
+    const auto pan=ctr_new_controls::touchPanDirections(pad,face,primary,stick,facePanning);
+    px=ctr_new_controls::axisDirection(pan.left,pan.right);
+    py=ctr_new_controls::axisDirection(pan.up,pan.down);
+    const int oldViewX=int(view->src_x),oldViewY=int(view->src_y);
+    auto panX=ctr_new_controls::panAxis(oldViewX,int(offsetX_field_scaled_max),px);
+    auto panY=ctr_new_controls::panAxis(oldViewY,int(offsetY_field_scaled_max),py);
+    offsetX_field=view->src_x=panX.offset;offsetY_field=view->src_y=panY.offset;
+    if(panX.scroll||panY.scroll) mapScroll(panX.scroll,panY.scroll);
+    if(newModel&&newShoulderZoom&&(KEY_PRESS(KEY_ZL)||KEY_PRESS(KEY_ZR))) setRectMapScaled(true,ctr_new_controls::zoomStep(getRectMapScaleFactor(),KEY_PRESS(KEY_ZL),KEY_PRESS(KEY_ZR)));
+    // Keep the pointer in the viewport while camera and cursor inputs remain independent.
+    const int mx=ctr_cursor_speed::scale(routed.cursor.x,cursorSpeedPercent);
+    const int my=ctr_cursor_speed::scale(routed.cursor.y,cursorSpeedPercent);
+    movePointer(x+int(view->src_x)-oldViewX+mx,y+int(view->src_y)-oldViewY+my);
+    mouseGetPosition(&x,&y);
+    Action action=touchPending;touchPending=None;
+    // The original combat and weapon buttons already expose logical key
+    // events. Dispatch those directly instead of moving the gameplay cursor.
+    if(action==EndTurn || action==EndCombat) {
+        if(isInCombat() && interfaceBarEnabled()) enqueueInputEvent(action==EndTurn?KEY_SPACE:KEY_RETURN);
+        action=None;
+    }
+    if(action==Hud && touchHudX>=267 && touchHudX<455 && touchHudY>=406 && touchHudY<473) {
+        if(interfaceBarEnabled()) enqueueInputEvent(-20);
+        action=None;
+    }
+    if(action==Hud) {touchSavedX=x;touchSavedY=y;touchRestorePointer=true;mouseHideCursor();_mouse_set_position(touchHudX,touchHudY);mouseShowCursor();touchClickDown=true;_mouse_simulate_input(0,0,MOUSE_STATE_LEFT_BUTTON_DOWN);oldpad=ctr_input.frame.kHeld;return 1;}
+    switch(action) {
+        case ctr_touch::Inventory: enqueueInputEvent(KEY_UPPERCASE_I); break;
+        case ctr_touch::Map: enqueueInputEvent(KEY_TAB); break;
+        case ctr_touch::Character: enqueueInputEvent(KEY_UPPERCASE_C); break;
+        case ctr_touch::Pip: enqueueInputEvent(KEY_UPPERCASE_P); break;
+        case ctr_touch::Skills: enqueueInputEvent(KEY_UPPERCASE_S); break;
+        case ctr_touch::Options: enqueueInputEvent(KEY_LOWERCASE_O); break;
+        case ctr_touch::Hands: enqueueInputEvent(KEY_LOWERCASE_B); break;
+        case Interact:
+            // Like R: click the existing gameplay cursor, never relocate it
+            // to the HUD. Release next frame using the normal click path.
+            touchClickDown=true;
+            _mouse_simulate_input(0,0,MOUSE_STATE_LEFT_BUTTON_DOWN);
+            oldpad=ctr_input.frame.kHeld;
+            return 1;
+        case ActionMode: gameMouseCycleMode(); break;
+        case DirectToggle: {
+            const bool enable=!directMovement;
+            if(ctrSetControlPreset(2,touchSwapped,enable,alwaysRun) && enable)
+                gameMouseSetMode(GAME_MOUSE_MODE_ARROW);
+            break;
+        }
+        case RunToggle:ctrSetControlPreset(2,touchSwapped,directMovement,!alwaysRun);break;
+        default:break;
+    }
+    if(KEY_PRESS(KEY_START))enqueueInputEvent(KEY_ESCAPE);
+    // Suppress normal shortcuts on the frame Direct is toggled as well.
+    if(!facePanning && !directMovement) {
+        if(KEY_PRESS(KEY_B))enqueueInputEvent(KEY_ESCAPE);
+        if(KEY_PRESS(KEY_X))enqueueInputEvent(KEY_UPPERCASE_I);
+        if(KEY_PRESS(KEY_Y))enqueueInputEvent(KEY_UPPERCASE_P);
+    }
+    if(KEY_PRESS(KEY_L))gameMouseCycleMode();
+    oldpad=ctr_input.frame.kHeld;_mouse_simulate_input(0,0,KEY_HELD(KEY_R)?MOUSE_STATE_LEFT_BUTTON_DOWN:0);return 1;
+}
+
+static int alternativeInputFrame() {
+    const bool field = isGameplayRectMap(ctr_rectMap.active);
+    const bool world = ctr_rectMap.active == DISPLAY_WORLDMAP;
+    if (isAlternativeTopPanel(ctr_rectMap.active)) {
+        const auto r = alternativeTopPanelRect(ctr_rectMap.active);
+        circlePosition circle; hidCircleRead(&circle);
+        auto axis = [](int v) { return v > 15 ? std::max(1,(v-15)/15) : v < -15 ? -std::max(1,(-v-15)/15) : 0; };
+        int dx = ctr_cursor_speed::scale(axis(circle.dx),cursorSpeedPercent);
+        int dy = ctr_cursor_speed::scale(axis(-circle.dy),cursorSpeedPercent);
+        if (KEY_HELD(KEY_DRIGHT)) dx=3;
+        if (KEY_HELD(KEY_DLEFT)) dx=-3;
+        if (KEY_HELD(KEY_DDOWN)) dy=3;
+        if (KEY_HELD(KEY_DUP)) dy=-3;
+        int x,y; mouseGetPosition(&x,&y);
+        const int tx=std::clamp(x+dx,int(r.src_x),int(r.src_x+r.src_w)-1);
+        const int ty=std::clamp(y+dy,int(r.src_y),int(r.src_y+r.src_h)-1);
+        int buttons=0;
+        if (KEY_HELD(KEY_A) || KEY_HELD(KEY_R)) buttons|=MOUSE_STATE_LEFT_BUTTON_DOWN;
+        if (KEY_HELD(KEY_L)) buttons|=MOUSE_STATE_RIGHT_BUTTON_DOWN;
+        if (KEY_PRESS(KEY_B) || KEY_PRESS(KEY_START)) enqueueInputEvent(KEY_ESCAPE);
+        oldpad=ctr_input.frame.kHeld;
+        _mouse_simulate_input(tx-x,ty-y,buttons);
+        return 1;
+    }
+    int dx = (KEY_HELD(KEY_DRIGHT) ? 1 : 0) - (KEY_HELD(KEY_DLEFT) ? 1 : 0);
+    int dy = (KEY_HELD(KEY_DDOWN) ? 1 : 0) - (KEY_HELD(KEY_DUP) ? 1 : 0);
+    if (dx && dy) dy=0; // one directional focus step at a time
+    const unsigned int now = getTicks();
+    if (!dx && !dy) { altNavX=altNavY=0; }
+    else if (dx!=altNavX || dy!=altNavY) {
+        altNavX=dx; altNavY=dy; altNextNav=now+275;
+    } else if (static_cast<int>(now-altNextNav)>=0) altNextNav=now+115;
+    else dx=dy=0;
+    int buttons = 0;
+    if (KEY_HELD(KEY_R)) buttons |= MOUSE_STATE_LEFT_BUTTON_DOWN;
+    if (KEY_HELD(KEY_L)) buttons |= MOUSE_STATE_RIGHT_BUTTON_DOWN;
+    if (KEY_PRESS(KEY_B) || KEY_PRESS(KEY_START)) enqueueInputEvent(KEY_ESCAPE);
+    if (field || world) {
+        circlePosition circle; hidCircleRead(&circle);
+        if(field && ctrDirectMovement()){directMovementFrame(circle.dx,-circle.dy);circle.dx=circle.dy=0;}
+        int px = (circle.dx > 24) - (circle.dx < -24);
+        int py = (circle.dy < -24) - (circle.dy > 24);
+        if (cStickPansHere() && !px && !py) {
+            circlePosition stick; hidCstickRead(&stick);
+            px = (stick.dx > 20) - (stick.dx < -20);
+            py = (stick.dy < -20) - (stick.dy > 20);
+        }
+        if (field) {
+            if (!altFieldLastFrame) altRestoreCursor();
+            altFieldLastFrame = true;
+            altRememberCursor();
+            altRestoreCursor();
+            auto* view = rectMaps[DISPLAY_FIELD][0];
+            const auto x = ctr_new_controls::panAxis(static_cast<int>(view->src_x), static_cast<int>(offsetX_field_scaled_max), px);
+            const auto y = ctr_new_controls::panAxis(static_cast<int>(view->src_y), static_cast<int>(offsetY_field_scaled_max), py);
+            offsetX_field = view->src_x = x.offset;
+            offsetY_field = view->src_y = y.offset;
+            if (x.scroll || y.scroll) mapScroll(x.scroll, y.scroll);
+            if (newModel && newShoulderZoom && (KEY_PRESS(KEY_ZL) || KEY_PRESS(KEY_ZR))) {
+                setRectMapScaled(false, ctr_new_controls::zoomStep(getRectMapScaleFactor(), KEY_PRESS(KEY_ZL), KEY_PRESS(KEY_ZR)));
+            }
+            // Keep the pointer at the same visible point when panning/zooming.
+            if (x.cursorShift || y.cursorShift || (KEY_PRESS(KEY_ZL)) || (KEY_PRESS(KEY_ZR))) altRestoreCursor();
+            if (KEY_PRESS(KEY_X)) enqueueInputEvent(KEY_UPPERCASE_I);
+            if (KEY_PRESS(KEY_Y)) enqueueInputEvent(KEY_UPPERCASE_P);
+        } else {
+            static unsigned int lastPan = 0;
+            if ((px || py) && getTicks() - lastPan >= 100u) {
+                enqueueInputEvent(kCtrWorldMapPanBase + (py < 0 ? 1 : py > 0 ? 2 : 0) + (px < 0 ? 4 : px > 0 ? 8 : 0));
+                lastPan = getTicks();
+            }
+            if (KEY_PRESS(KEY_X)) enqueueInputEvent(kCtrWorldMapEnterOrToggleEntrances);
+            if (KEY_PRESS(KEY_Y)) enqueueInputEvent(KEY_UPPERCASE_T);
+        }
+    }
+    if (field) {
+        Rect focus; bool round;
+        if (!ctrGetFocusedButtonRect(&focus,&round)) ctrFocusButton(0,0,true);
+    }
+    if (dx || dy) ctrFocusButton(dx, dy, field);
+    if (KEY_PRESS(KEY_A)) {
+        if (!ctrActivateFocusedButton(field) && !field) {
+            if (world) buttons |= MOUSE_STATE_LEFT_BUTTON_DOWN;
+            else enqueueInputEvent(KEY_RETURN);
+        }
+    }
+    oldpad = ctr_input.frame.kHeld;
+    _mouse_simulate_input(0, 0, buttons);
+    return 1;
+}
+
 int ctr_input_frame(void)
 {
+    if(touchPlay && isGameplayRectMap(ctr_rectMap.active)) return touchPlayFrame();
+    if(touchPlay) {touchPending=ctr_touch::None;touchDx=touchDy=0;touchClickDown=touchRestorePointer=false;}
+    if (!alternativeControls || !isGameplayRectMap(ctr_rectMap.active)) altFieldLastFrame=false;
     if (ctr_rectMap.active == DISPLAY_CONTROLS_HELP) {
         oldpad = ctr_input.frame.kHeld;
         return 1;
     }
     if (ctr_rectMap.active == DISPLAY_PAUSE && KEY_PRESS(KEY_X)) {
-        enqueueInputEvent(505);
+        enqueueInputEvent(506);
     }
+    if (ctrAlternativeControls() && ctr_rectMap.active != DISPLAY_MODS && ctr_rectMap.active != DISPLAY_MOVIE && ctr_rectMap.active != DISPLAY_SPLASH && ctr_rectMap.active != DISPLAY_TOWN_ENTRANCES && ctr_rectMap.active != DISPLAY_DIALOG_REVIEW && ctr_rectMap.active != DISPLAY_CHAR_OPTIONS && ctr_rectMap.active != DISPLAY_CHAR_FILE)
+        return alternativeInputFrame();
     int delta_x = 0;
     int delta_y = 0;
     int buttons = 0;
@@ -881,6 +1293,19 @@ bool ctr_input_edit_text(const char* hintText, char* text, int maxLength, bool a
 
 void ctr_input_init(void)
 {
+    alternativeControls = false; touchPlay=false; touchSwapped=false; directMovement=alwaysRun=false;
+    cursorSpeedPercent=ctr_cursor_speed::normal;
+    if (FILE* preset = fopen(controlPresetPath, "r")) {
+        char value[32] = {};
+        if (fgets(value, sizeof(value), preset)) {alternativeControls = strcmp(value, "alternative\n") == 0; touchPlay=strcmp(value,"touch\n")==0;}
+        if(fgets(value,sizeof(value),preset)) touchSwapped=strcmp(value,"swapped\n")==0;
+        if(fgets(value,sizeof(value),preset)) directMovement=strcmp(value,"direct\n")==0;
+        if(fgets(value,sizeof(value),preset)) alwaysRun=strcmp(value,"run\n")==0;
+        int speed=ctr_cursor_speed::normal;
+        if(fgets(value,sizeof(value),preset) && sscanf(value,"cursor-speed=%d",&speed)==1)
+            cursorSpeedPercent=ctr_cursor_speed::normalize(speed);
+        fclose(preset);
+    }
     newModel = false;
     bool detectedNew = false;
     if (R_SUCCEEDED(APT_CheckNew3DS(&detectedNew))) newModel = detectedNew;

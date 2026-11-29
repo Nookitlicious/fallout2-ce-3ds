@@ -28,7 +28,7 @@
 namespace fallout {
 
 #ifdef __3DS__
-#define OPTIONS_WINDOW_BUTTONS_COUNT (12)
+#define OPTIONS_WINDOW_BUTTONS_COUNT (14)
 #else
 #define OPTIONS_WINDOW_BUTTONS_COUNT (10)
 #endif
@@ -104,6 +104,7 @@ int showOptions()
     }
 #ifdef __3DS__
     rectMap_e previousLayout = ctr_rectMap.main;
+    const bool previousPreset = ctrAlternativeControls();
     setActiveRectMap(DISPLAY_PAUSE);
 #endif
     int rc = -1;
@@ -147,6 +148,9 @@ int showOptions()
                 doPreferences(false);
                 break;
 #ifdef __3DS__
+            case 506:
+                ctrControlSettingsMenu();
+                break;
             case 505:
                 ctrControlsHelpMenu();
                 break;
@@ -179,7 +183,7 @@ int showOptions()
 
     optionsWindowFree();
 #ifdef __3DS__
-    setActiveRectMap(previousLayout);
+    setActiveRectMap(previousPreset != ctrAlternativeControls() && isGameplayRectMap(previousLayout) ? DISPLAY_GUI : previousLayout);
 #endif
     return rc;
 }
@@ -238,7 +242,7 @@ static int optionsWindowInit()
     int optionsWindowY = (screenGetHeight() - _optionsFrmImages[OPTIONS_WINDOW_FRM_BACKGROUND].getHeight()) / 2 - 60;
     int optionsHeight = _optionsFrmImages[0].getHeight();
 #ifdef __3DS__
-    optionsHeight += _optionsFrmImages[OPTIONS_WINDOW_FRM_BUTTON_ON].getHeight() + 3;
+    optionsHeight += 2 * (_optionsFrmImages[OPTIONS_WINDOW_FRM_BUTTON_ON].getHeight() + 3);
 #endif
     gOptionsWindow = windowCreate(optionsWindowX,
         optionsWindowY,
@@ -303,13 +307,20 @@ static int optionsWindowInit()
 
         const char* msg;
 #ifdef __3DS__
-        if (index == 8) msg = "CONTROLS";
-        else if (index == 10) msg = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, 4);
+        if (index == 6) msg = "CONTROLS";
+        else if (index == 8) msg = "HELP";
+        else if (index == 10) msg = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, 3);
+        else if (index == 12) msg = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, 4);
         else
 #endif
             msg = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, index / 2);
         strcpy(text, msg);
 
+        fontSetCurrent(103);
+        // All seven plates use the original options font. Short new labels fit.
+        // Retain the fallback only for longer localized stock labels.
+        if (fontGetStringWidth(text) > _optionsFrmImages[OPTIONS_WINDOW_FRM_BUTTON_ON].getWidth() - 8) fontSetCurrent(101);
+        textY = (_optionsFrmImages[OPTIONS_WINDOW_FRM_BUTTON_ON].getHeight() - fontGetLineHeight()) / 2 + 1;
         int textX = (_optionsFrmImages[OPTIONS_WINDOW_FRM_BUTTON_ON].getWidth() - fontGetStringWidth(text)) / 2;
         if (textX < 0) {
             textX = 0;
@@ -327,7 +338,7 @@ static int optionsWindowInit()
             -1,
             -1,
 #ifdef __3DS__
-            index == 8 ? 505 : index == 10 ? 504 : index / 2 + 500,
+            index == 6 ? 506 : index == 8 ? 505 : index == 10 ? 503 : index == 12 ? 504 : index / 2 + 500,
 #else
             index / 2 + 500,
 #endif

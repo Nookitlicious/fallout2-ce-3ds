@@ -31,6 +31,9 @@ void touch_handle_start(SDL_TouchFingerEvent* event);
 void touch_handle_move(SDL_TouchFingerEvent* event);
 void touch_handle_end(SDL_TouchFingerEvent* event);
 void touch_process_gesture();
+#ifdef __3DS__
+void touch_reset_gestures();
+#endif
 bool touch_get_gesture(Gesture* gesture);
 
 } // namespace fallout

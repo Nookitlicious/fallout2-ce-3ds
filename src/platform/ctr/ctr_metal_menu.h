@@ -116,6 +116,14 @@ public:
         lampUp.lock(buildFid(OBJ_TYPE_INTERFACE, 299, 0, 0, 0));
         lampDown.lock(buildFid(OBJ_TYPE_INTERFACE, 300, 0, 0, 0));
     }
+    // Reuse the exact mod-menu plate and lamp outside a GNW window.
+    void paintPlate(unsigned char* dst, int pitch, int w, int h, bool pressed, bool lamp) {
+        std::vector<unsigned char> pixels;
+        render(pixels, w, h, "", false, pressed, lamp);
+        for (int y = 0; y < h; ++y) {
+            std::memcpy(dst + y * pitch, pixels.data() + y * w, w);
+        }
+    }
     void clear() { rows.clear(); } // only after windowDestroy
     void heading(int win, int x, int y, int w, int h, int dw, int dh, const char* text) {
         std::vector<unsigned char> pixels;

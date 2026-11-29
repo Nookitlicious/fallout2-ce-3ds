@@ -18,6 +18,12 @@
 #include "text_font.h"
 #include "win32.h"
 #include "window_manager_private.h"
+#ifdef __3DS__
+#include "interface.h"
+#include "kb.h"
+#include "platform/ctr/ctr_rectmap.h"
+#include "platform/ctr/ctr_gfx.h"
+#endif
 
 namespace fallout {
 
@@ -1223,6 +1229,117 @@ int _win_check_all_buttons()
 
     return v1;
 }
+
+#ifdef __3DS__
+// Directional focus is implemented using the registered button geometry, not
+// continuous mouse motion. Gameplay HUD focus does not move the mouse.
+struct CtrButtonFocus { int button=-1; int window=-1; };
+static CtrButtonFocus ctrHudSelection, ctrMenuSelection;
+static Window* ctrFocusWindow(bool interfaceOnly) {
+    if (!gWindowSystemInitialized) return nullptr;
+    for (int i = gWindowsLength - 1; i >= 1; --i) {
+        Window* w = gWindows[i];
+        if (w->flags & WINDOW_HIDDEN) continue;
+        if (interfaceOnly && w->id != gInterfaceBarWindow) {
+            if (w->flags & WINDOW_MODAL) break;
+            continue;
+        }
+        if (w->buttonListHead) return w;
+        if (w->flags & WINDOW_MODAL) break;
+    }
+    return nullptr;
+}
+static bool ctrFocusable(Button* b, bool interfaceOnly) {
+    if (b->flags & BUTTON_FLAG_DISABLED) return false;
+    if (!interfaceOnly) return b->leftMouseUpEventCode != -1 || b->lefMouseDownEventCode != -1 || b->leftMouseUpProc || b->leftMouseDownProc;
+    // Only the original interactive HUD buttons. The message monitor's
+    // invisible scrolling regions have mouse callbacks but no action code.
+    switch (b->leftMouseUpEventCode) {
+    case KEY_LOWERCASE_I: case KEY_LOWERCASE_O: case KEY_LOWERCASE_S:
+    case KEY_TAB: case KEY_LOWERCASE_P: case KEY_LOWERCASE_C:
+    case KEY_LOWERCASE_B: case -20: case 32: case 13:
+        return true;
+    default: return false;
+    }
+}
+// Match the visual two-row layout instead of navigating the old PC strip.
+// x/y are in logical top-screen pixels (not wide-mode physical pixels).
+static void ctrHudFocusPoint(int& x, int& y) {
+    const int row = getIndicatorSlotNum() > 0 ? 100 : 120;
+    const int localY = y - 380;
+    if (x < 206) {
+        x = x * 253 / 206;
+        y = 240 - 2 * row + localY * row / 100;
+    } else if (x >= 520) {
+        x = 253 + (x - 520) * 147 / 120;
+        y = 240 - 2 * row + localY * row / 100;
+    } else {
+        x = (x - 206) * 400 / 314;
+        y = 240 - row + localY * row / 100;
+    }
+}
+void ctrFocusButton(int dx, int dy, bool interfaceOnly) {
+    Window* w = ctrFocusWindow(interfaceOnly);
+    if (!w) return;
+    auto& selection = interfaceOnly ? ctrHudSelection : ctrMenuSelection;
+    int x, y; mouseGetPosition(&x, &y);
+    Button* previous = nullptr;
+    for (Button* b = w->buttonListHead; b; b = b->next)
+        if (w->id == selection.window && b->id == selection.button && ctrFocusable(b, interfaceOnly)) previous = b;
+    if (previous) {
+        x = w->rect.left + (previous->rect.left + previous->rect.right)/2;
+        y = w->rect.top + (previous->rect.top + previous->rect.bottom)/2;
+    }
+    if (interfaceOnly) {
+        if (previous) ctrHudFocusPoint(x, y);
+        else { x = 27; y = 181; }
+    }
+    Button* best = nullptr; int score = 2147483647;
+    for (Button* b = w->buttonListHead; b; b = b->next) {
+        if (!ctrFocusable(b, interfaceOnly) || b == previous) continue;
+        int bx = w->rect.left + (b->rect.left+b->rect.right)/2;
+        int by = w->rect.top + (b->rect.top+b->rect.bottom)/2;
+        if (interfaceOnly) ctrHudFocusPoint(bx, by);
+        int vx = bx-x, vy = by-y;
+        int forward = vx*dx + vy*dy;
+        if (previous && forward <= 0) continue;
+        int cross = vx*dy-vy*dx;
+        int cost = previous ? forward*forward + 4*cross*cross : vx*vx+vy*vy;
+        if (cost < score) { best=b; score=cost; }
+    }
+    if (!best) return;
+    selection.window = w->id; selection.button = best->id;
+    if (!interfaceOnly) {
+        mouseHideCursor();
+        _mouse_set_position(w->rect.left+(best->rect.left+best->rect.right)/2, w->rect.top+(best->rect.top+best->rect.bottom)/2);
+        mouseShowCursor();
+    }
+}
+bool ctrGetFocusedButtonRect(Rect* rect, bool* round) {
+    Window* w = ctrFocusWindow(true);
+    if (!w || w->id != ctrHudSelection.window) return false;
+    for (Button* b = w->buttonListHead; b; b = b->next) {
+        if (b->id != ctrHudSelection.button || !ctrFocusable(b, true)) continue;
+        *round = b->leftMouseUpEventCode == KEY_LOWERCASE_S || b->leftMouseUpEventCode == KEY_LOWERCASE_B;
+        *rect = b->rect;
+        rect->left += w->rect.left; rect->right += w->rect.left;
+        rect->top += w->rect.top; rect->bottom += w->rect.top;
+        return true;
+    }
+    return false;
+}
+bool ctrActivateFocusedButton(bool interfaceOnly) {
+    Window* w = ctrFocusWindow(interfaceOnly);
+    const auto& selection = interfaceOnly ? ctrHudSelection : ctrMenuSelection;
+    if (!w || w->id != selection.window) return false;
+    for (Button* b = w->buttonListHead; b; b = b->next)
+        if (b->id == selection.button && ctrFocusable(b, interfaceOnly)) {
+            _win_button_press_and_release(b->id);
+            return true;
+        }
+    return false;
+}
+#endif
 
 // 0x4D79DC
 Button* buttonGetButton(int btn, Window** windowPtr)

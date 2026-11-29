@@ -37,6 +37,15 @@ inline Directions combine(Directions pad, Directions stick)
         pad.right || (!pad.left && stick.right)};
 }
 
+// Touch Play only: Direct mode repurposes the face-button diamond as a
+// second D-pad. Physical D-pad wins, then face buttons, then analog pan.
+inline Directions touchPanDirections(Directions pad, Directions face,
+    Directions primary, Directions stick, bool direct)
+{
+    const auto analog = combine(primary, stick);
+    return combine(pad, direct ? combine(face, analog) : analog);
+}
+
 // Resolve each axis once. Camera offsets are viewport coordinates; residual
 // movement belongs to the rate-limited isometric map scroller.
 struct PanAxis {

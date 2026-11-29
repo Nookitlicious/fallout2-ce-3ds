@@ -197,6 +197,11 @@ int buttonDisable(int btn);
 int _win_set_button_rest_state(int btn, bool checked, int flags);
 int _win_group_radio_buttons(int buttonCount, int* btns);
 int _win_button_press_and_release(int btn);
+#ifdef __3DS__
+void ctrFocusButton(int dx, int dy, bool interfaceOnly);
+bool ctrGetFocusedButtonRect(Rect* rect, bool* round);
+bool ctrActivateFocusedButton(bool interfaceOnly);
+#endif
 
 } // namespace fallout
 

@@ -48,6 +48,8 @@
 #include "window_manager.h"
 #ifdef __3DS__
 #include "platform/ctr/ctr_rectmap.h"
+#include "platform/ctr/ctr_input.h"
+#include "platform/ctr/ctr_inventory_hold.h"
 #endif
 namespace fallout {
 
@@ -2395,21 +2397,45 @@ static void _inven_pickup(int buttonCode, int indexOffset)
         _inven_update_lighting(nullptr);
     }
 
+    bool cancelDrop = false;
+#ifdef __3DS__
+    // Latch only a physical A pickup in the Alternative preset. The item
+    // remains owned by the engine until its original drop validation runs.
+    const bool latched = ctrAlternativeControls() && (ctr_input.frame.kHeld & KEY_A);
+    CtrInventoryHold hold;
+#endif
     do {
         sharedFpsLimiter.mark();
 
+#ifdef __3DS__
+        const int dragKey = inputGetInput();
+        if (latched) {
+            const auto result = hold.update((ctr_input.frame.kHeld & KEY_A) != 0,
+                dragKey == KEY_ESCAPE || (ctr_input.frame.kHeld & KEY_B) || _game_user_wants_to_quit);
+            if (result != CtrInventoryHold::Holding) {
+                cancelDrop = result == CtrInventoryHold::Cancel;
+                break;
+            }
+        }
+#else
         inputGetInput();
+#endif
         _display_body(-1, INVENTORY_WINDOW_TYPE_NORMAL);
 
         renderPresent();
         sharedFpsLimiter.throttle();
-    } while ((mouseGetEvent() & MOUSE_EVENT_LEFT_BUTTON_REPEAT) != 0);
+    } while (
+#ifdef __3DS__
+        latched ||
+#endif
+        (mouseGetEvent() & MOUSE_EVENT_LEFT_BUTTON_REPEAT) != 0);
 
     if (itemInventoryFrmImage.isLocked()) {
         itemInventoryFrmImage.unlock();
         soundPlayFile("iputdown");
     }
 
+    if (!cancelDrop) {
     if (mouseHitTestInWindow(gInventoryWindow, INVENTORY_SCROLLER_X, INVENTORY_SCROLLER_Y, INVENTORY_SCROLLER_MAX_X, INVENTORY_SLOT_HEIGHT * gInventorySlotsCount + INVENTORY_SCROLLER_Y)) {
         int x;
         int y;
@@ -2495,6 +2521,7 @@ static void _inven_pickup(int buttonCode, int indexOffset)
         }
     }
 
+    } // cancelDrop: leave all item ownership/equipment unchanged.
     _adjust_fid();
     inventoryRenderSummary();
     _display_inventory(indexOffset, -1, INVENTORY_WINDOW_TYPE_NORMAL);

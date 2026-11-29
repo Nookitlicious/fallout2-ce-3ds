@@ -206,13 +206,13 @@ int ctrModProfileMenu() {
         fontSetCurrent(101);
         panel(160,240,320,240,dark);
         size_t page=(selected/4)*4;
-        bool buttonsOk=true, openHelp=false;
+        bool buttonsOk=true, openHelp=false, openSettings=false;
         auto button=[&](int x,int y,int width,int height,int code,const std::string& text,bool highlight,bool lamp=true){
             if (metalMenu.button(win,x,y,width,height,width,height,code,text.c_str(),highlight,lamp)<0) buttonsOk=false;
         };
         for(size_t i=0;i<4 && page+i<profiles.size();++i) button(164,244+int(i)*41,312,39,2000+int(i),profiles[page+i]+(profiles[page+i]==active?"  [ACTIVE]":""),page+i==selected);
         button(164,410,72,29,2010,"PREV",false,false); button(240,410,72,29,2011,"NEXT",false,false);
-        button(316,410,160,29,2014,"ACTIVATE",false); button(164,443,102,33,2012,"PREFS",false,false); button(270,443,102,33,2015,"HELP (X)",false,false); button(376,443,100,33,2013,"BACK",false,false);
+        button(316,410,160,29,2014,"ACTIVATE",false); button(164,443,74,33,2012,"PREFS",false,false); button(241,443,74,33,2015,"GUIDE",false,false); button(318,443,80,33,2016,"SETUP",false,false); button(401,443,75,33,2013,"BACK",false,false);
         windowRefresh(win);
         ctr_gfx_invalidate();
         if(!buttonsOk){windowDestroy(win);metalMenu.clear();break;}
@@ -229,6 +229,7 @@ int ctrModProfileMenu() {
             if(key==KEY_ESCAPE || key==2013){done=true;break;}
             if(key==2012){result=1;done=true;break;}
             if(key==2015 || (pressed & KEY_X)){openHelp=true;break;}
+            if(key==2016 || (pressed & KEY_Y)){openSettings=true;break;}
             if(key==KEY_ARROW_UP){if(selected>0)--selected;break;}
             if(key==KEY_ARROW_DOWN){if(selected+1<profiles.size())++selected;break;}
             if(key==2010 || key==KEY_ARROW_LEFT){selected=page>=4?page-4:0;break;}
@@ -238,8 +239,9 @@ int ctrModProfileMenu() {
         }
         windowDestroy(win);
         metalMenu.clear();
-        if(openHelp) {
-            ctrControlsHelpMenu();
+        if(openHelp || openSettings) {
+            if(openSettings) ctrControlSettingsMenu();
+            else ctrControlsHelpMenu();
             previous=ctr_input.frame.kHeld;
             if(_game_user_wants_to_quit==3){result=2;done=true;}
         }

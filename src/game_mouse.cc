@@ -31,6 +31,10 @@
 #include "text_font.h"
 #include "tile.h"
 #include "window_manager.h"
+#ifdef __3DS__
+#include "platform/ctr/ctr_input.h"
+#include "platform/ctr/ctr_rectmap.h"
+#endif
 
 namespace fallout {
 
@@ -933,13 +937,17 @@ void _gmouse_handle_event(int mouseX, int mouseY, int mouseState)
                 actionPoints = -1;
             }
 
+            bool running=settings.preferences.running;
+#ifdef __3DS__
+            running=running || ctrAlwaysRun();
+#endif
             if (gPressedPhysicalKeys[SDL_SCANCODE_LSHIFT] || gPressedPhysicalKeys[SDL_SCANCODE_RSHIFT]) {
-                if (settings.preferences.running) {
+                if (running) {
                     _dude_move(actionPoints);
                     return;
                 }
             } else {
-                if (!settings.preferences.running) {
+                if (!running) {
                     _dude_move(actionPoints);
                     return;
                 }
@@ -1464,7 +1472,15 @@ int gameMouseSetBouncingCursorFid(int fid)
         return -1;
     }
 
+    // In Alternative gameplay the pointer can jump from a menu back to the
+    // field. Refresh the old and new cursor footprint when changing its art,
+    // rather than leaving the previous cursor pixels on the field.
+#ifdef __3DS__
+    const bool refreshAlternative = ctrAlternativeControls() && isGameplayRectMap(ctr_rectMap.active);
+    if (!_gmouse_mapper_mode && !refreshAlternative) {
+#else
     if (!_gmouse_mapper_mode) {
+#endif
         return objectSetFid(gGameMouseBouncingCursor, fid, nullptr);
     }
 

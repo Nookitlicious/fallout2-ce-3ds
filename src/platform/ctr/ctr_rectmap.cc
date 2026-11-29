@@ -76,12 +76,42 @@ int getIndicatorSlotNum()
     return indicatorSlotNum;
 }
 
+static rectMap_t alternativeSkilldexBounds{465, 14, 165, 350, 0, 0, 0, 0};
+void setAlternativeSkilldexBounds(int x, int y, int w, int h)
+{
+    alternativeSkilldexBounds = {float(x), float(y), float(w), float(h), 0, 0, 0, 0};
+}
+rectMap_t alternativeTopPanelRect(rectMap_e map)
+{
+    rectMap_t r{0, 0, 640, 480, 0, 0, 0, 0};
+    // The original inventory is at (80,0), not the smaller Classic crop.
+    if (map == DISPLAY_INVENTORY) r = {80, 0, 499, 377, 0, 0, 0, 0};
+    if (map == DISPLAY_INVENTORY_USE) r = {80, 0, 292, 376, 0, 0, 0, 0};
+    if (map == DISPLAY_SKILLDEX) r = alternativeSkilldexBounds;
+    // Preserve aspect ratio, including the original character/Pip-Boy art.
+    const float scale = std::min(400.f / r.src_w, 240.f / r.src_h);
+    r.dst_w = r.src_w * scale; r.dst_h = r.src_h * scale;
+    r.dst_x = (400.f-r.dst_w)/2.f; r.dst_y = (240.f-r.dst_h)/2.f;
+    return r;
+}
+
 void setActiveRectMap(rectMap_e rectmap)
 {
     if (rectmap != DISPLAY_LAST) {
         ctr_rectMap.main = rectmap;
     }
 
+    if (ctrTouchPlay() && isGameplayRectMap(ctr_rectMap.main)) {
+        ctr_input.mode=DISPLAY_MODE_ADAPT; ctr_rectMap.main=ctr_rectMap.active=DISPLAY_GUI;
+        setRectMapScaled(true,-1.f); return;
+    }
+    if (ctrAlternativeControls() && isGameplayRectMap(ctr_rectMap.main)) {
+        ctr_input.mode = DISPLAY_MODE_ADAPT;
+        ctr_rectMap.main = DISPLAY_FIELD;
+        ctr_rectMap.active = DISPLAY_FIELD;
+        setRectMapScaled(false, -1.0f);
+        return;
+    }
     if (isGameplayRectMap(ctr_rectMap.main) && ctr_input.mode != DISPLAY_MODE_ADAPT)
         ctr_rectMap.active = DISPLAY_FULL;
     else

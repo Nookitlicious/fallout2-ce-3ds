@@ -45,6 +45,14 @@ struct Touch {
 static Touch touches[MAX_TOUCHES];
 static Gesture currentGesture;
 static std::stack<Gesture> gestureEventsQueue;
+#ifdef __3DS__
+void touch_reset_gestures()
+{
+    for(auto& touch:touches) touch=Touch{};
+    currentGesture=Gesture{};
+    while(!gestureEventsQueue.empty()) gestureEventsQueue.pop();
+}
+#endif
 
 static int find_touch(SDL_FingerID fingerId)
 {

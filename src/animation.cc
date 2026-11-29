@@ -3015,6 +3015,18 @@ int _dude_run(int actionPoints)
     return reg_anim_end();
 }
 
+// One adjacent hex at a time; keep normal AP consumption and run rules.
+int dudeMoveDirectToTile(int tile, int actionPoints, bool run)
+{
+    if (!gDude || !critterIsActive(gDude) || !tileIsValid(tile) || tile==gDude->tile ||
+        animationIsBusy(gDude)!=0 || actionPoints==0) return -1;
+    if (reg_anim_begin(ANIMATION_REQUEST_RESERVED)!=0) return -1;
+    if (run && !perkGetRank(gDude, PERK_SILENT_RUNNING)) dudeDisableState(DUDE_STATE_SNEAKING);
+    if ((run ? animationRegisterRunToTile(gDude,tile,gDude->elevation,actionPoints,0)
+             : animationRegisterMoveToTile(gDude,tile,gDude->elevation,actionPoints,0)) != 0) return -1;
+    return reg_anim_end();
+}
+
 // 0x418168
 void _dude_fidget()
 {

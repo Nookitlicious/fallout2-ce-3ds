@@ -120,6 +120,10 @@ int skilldexOpen()
     }
 #ifdef __3DS__
     rectMap_e previousLayout = ctr_rectMap.main;
+    Rect bounds;
+    if (windowGetRect(gSkilldexWindow, &bounds) == 0)
+        setAlternativeSkilldexBounds(bounds.left, bounds.top,
+            bounds.right-bounds.left+1, bounds.bottom-bounds.top+1);
     setActiveRectMap(DISPLAY_SKILLDEX);
 #endif
     int rc = -1;

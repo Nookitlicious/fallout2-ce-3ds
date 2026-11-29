@@ -90,6 +90,14 @@ int setRectMapScaled(bool scaled_rect_top, float rawScaleFactor);
 
 // Only gameplay can opt into the manual full-frame view. Menus keep their own layouts.
 inline bool isGameplayRectMap(rectMap_e map) { return map == DISPLAY_GUI || map == DISPLAY_FIELD; }
+// Alternative preset: whole modal panels on top; lower screen is a touchpad.
+inline bool isAlternativeTopPanel(rectMap_e map) {
+    return map == DISPLAY_INVENTORY || map == DISPLAY_INVENTORY_USE ||
+        map == DISPLAY_CHAR || map == DISPLAY_CHAR_PERK || map == DISPLAY_PIPBOY ||
+        map == DISPLAY_SKILLDEX;
+}
+rectMap_t alternativeTopPanelRect(rectMap_e map);
+void setAlternativeSkilldexBounds(int x, int y, int w, int h);
 void setActiveRectMap(rectMap_e rectmap);
 void restoreGameplayRectMap(rectMap_e previous);
 void setPreviousRectMap(int index);

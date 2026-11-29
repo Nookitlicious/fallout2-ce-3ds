@@ -400,7 +400,13 @@ void _mouse_info()
 #ifdef __3DS__
                 // A fast tap may begin and end in the same SDL poll, before
                 // touch_process_gesture moves the cursor on an active frame.
-                if (ctr_rectMap.active == DISPLAY_WORLDMAP) {
+                if (ctrAlternativeControls() && (isGameplayRectMap(ctr_rectMap.active) || isAlternativeTopPanel(ctr_rectMap.active))) {
+                    int x = -1, y = -1;
+                    ctr_input_get_touch(&x, &y);
+                    if (x < 0 || y < 0) break;
+                    mouseHideCursor(); _mouse_set_position(x, y); mouseShowCursor();
+                    ctrRememberAlternativeCursor();
+                } else if (ctr_rectMap.active == DISPLAY_WORLDMAP) {
                     mouseHideCursor();
                     _mouse_set_position(gesture.x, gesture.y);
                     mouseShowCursor();
@@ -413,6 +419,19 @@ void _mouse_info()
             break;
         case kLongPress:
         case kPan:
+#ifdef __3DS__
+            if (ctrAlternativeControls() && (isGameplayRectMap(ctr_rectMap.active) || isAlternativeTopPanel(ctr_rectMap.active)) && gesture.numberOfTouches == 1) {
+                // Absolute stylus position, not a drag relative to a stale modal pointer.
+                int x=-1,y=-1;
+                ctr_input_get_touch(&x,&y);
+                if (x>=0 && y>=0) {
+                    mouseHideCursor(); _mouse_set_position(x,y); mouseShowCursor();
+                    ctrRememberAlternativeCursor();
+                }
+                _mouse_simulate_input(0,0,gesture.type==kLongPress && gesture.state!=kEnded ? MOUSE_STATE_LEFT_BUTTON_DOWN : 0);
+                break;
+            }
+#endif
             if (gesture.state == kBegan) {
                 prevx = gesture.x;
                 prevy = gesture.y;
