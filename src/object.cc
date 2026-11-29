@@ -10,6 +10,9 @@
 #include "art.h"
 #include "color.h"
 #include "o3ds_lighting.h"
+#include "o3ds_alpha3_options.h"
+#include "o3ds_alpha4_options.h"
+#include "o3ds_load_profile.h"
 #include "o3ds_v9_options.h"
 #include "combat.h"
 #include "critter.h"
@@ -54,7 +57,7 @@ static void objectDeallocate(Object** objectPtr);
 static int objectListNodeCreate(ObjectListNode** nodePtr);
 static void objectListNodeDestroy(ObjectListNode** nodePtr);
 static int objectGetListNode(Object* obj, ObjectListNode** out_node, ObjectListNode** out_prev_node);
-static void _obj_insert(ObjectListNode* ptr);
+static void _obj_insert(ObjectListNode* ptr, bool skipUnusedArtComparison = false);
 static int _obj_remove(ObjectListNode* a1, ObjectListNode* a2);
 static int _obj_connect_to_tile(ObjectListNode* node, int tile_index, int elev, Rect* rect);
 static int _obj_adjust_light(Object* obj, int a2, Rect* rect);
@@ -480,6 +483,8 @@ static int objectLoadAllInternal(File* stream)
         return -1;
     }
 
+    O3dsLoadProfile profile("map_objects");
+    const bool fastLoad = o3dsAlpha3FastLoad();
     bool fixMapInventory = settings.mapper.fix_map_inventory;
 
     gViolenceLevel = settings.preferences.violence_level;
@@ -549,7 +554,7 @@ static int objectLoadAllInternal(File* stream)
             _obj_fix_violence_settings(&(objectListNode->obj->fid));
             objectListNode->obj->elevation = elevation;
 
-            _obj_insert(objectListNode);
+            _obj_insert(objectListNode, fastLoad);
 
             if ((objectListNode->obj->flags & OBJECT_NO_REMOVE) && PID_TYPE(objectListNode->obj->pid) == OBJ_TYPE_CRITTER && objectListNode->obj->pid != 18000) {
                 objectListNode->obj->flags &= ~OBJECT_NO_REMOVE;
@@ -593,7 +598,10 @@ static int objectLoadAllInternal(File* stream)
         }
     }
 
+    profile.mark("decode_and_insert");
     _obj_rebuild_all_light();
+    profile.mark("rebuild_lighting");
+    profile.finish();
 
     return 0;
 }
@@ -3135,13 +3143,14 @@ char* objectGetDescription(Object* obj)
 // 0x48C938
 void _obj_preload_art_cache(int flags)
 {
-    if (gObjectFids == nullptr || gObjectFidsLength <= 0) {
+    if (gObjectFids == nullptr || gObjectFidsLength <= 0 || o3dsAlpha3LazyArt()) {
         internal_free(gObjectFids);
         gObjectFids = nullptr;
         gObjectFidsLength = 0;
         return;
     }
 
+    O3dsLoadProfile preloadProfile("art_preload_detail");
     unsigned char arr[4096];
     memset(arr, 0, sizeof(arr));
 
@@ -3170,6 +3179,7 @@ void _obj_preload_art_cache(int flags)
     }
 
     qsort(gObjectFids, gObjectFidsLength, sizeof(*gObjectFids), _obj_preload_sort);
+    preloadProfile.mark("collect_and_sort");
 
     int v11 = gObjectFidsLength;
     while (v11 > 0 && (FID_TYPE(gObjectFids[v11 - 1])) == OBJ_TYPE_WALL) {
@@ -3185,6 +3195,7 @@ void _obj_preload_art_cache(int flags)
         }
     }
 
+    preloadProfile.mark("object_art");
     for (int i = 0; i < 4096; i++) {
         if (arr[i] != 0) {
             int fid = buildFid(OBJ_TYPE_TILE, i, 0, 0, 0);
@@ -3194,6 +3205,7 @@ void _obj_preload_art_cache(int flags)
         }
     }
 
+    preloadProfile.mark("tile_art");
     for (int i = v11; i < gObjectFidsLength; i++) {
         if (i == 0 || gObjectFids[i - 1] != gObjectFids[i]) {
             if (artLock(gObjectFids[i], &cache_handle) != nullptr) {
@@ -3206,6 +3218,8 @@ void _obj_preload_art_cache(int flags)
     gObjectFids = nullptr;
 
     gObjectFidsLength = 0;
+    preloadProfile.mark("wall_art");
+    preloadProfile.finish();
 }
 
 // 0x48CB88
@@ -3814,7 +3828,7 @@ static int objectGetListNode(Object* object, ObjectListNode** nodePtr, ObjectLis
 }
 
 // 0x48D8E8
-static void _obj_insert(ObjectListNode* objectListNode)
+static void _obj_insert(ObjectListNode* objectListNode, bool skipUnusedArtComparison)
 {
     ObjectListNode** objectListNodePtr;
 
@@ -3841,7 +3855,10 @@ static void _obj_insert(ObjectListNode* objectListNode)
                     break;
                 }
 
-                if ((obj->flags & OBJECT_FLAT) == (objectListNode->obj->flags & OBJECT_FLAT)) {
+                // The unfinished comparison below never sets v11. Loading both
+                // FRMs cannot change the insertion position; it only warms the
+                // cache. During map load a dedicated preload follows anyway.
+                if (!skipUnusedArtComparison && (obj->flags & OBJECT_FLAT) == (objectListNode->obj->flags & OBJECT_FLAT)) {
                     bool v11 = false;
                     CacheEntry* a2;
                     Art* v12 = artLock(obj->fid, &a2);
@@ -3972,8 +3989,11 @@ static int _obj_adjust_light(Object* obj, int a2, Rect* rect)
     AdjustLightIntensityProc* adjustLightIntensity = a2 ? lightDecreaseTileIntensity : lightIncreaseTileIntensity;
     adjustLightIntensity(obj->elevation, obj->tile, obj->lightIntensity);
 
+    // Full map lighting rebuilds pass no dirty rectangle. Avoid art locks
+    // and sprite geometry work that cannot affect any light value.
+    const bool needRect = rect != nullptr || !o3dsAlpha4FastLoad();
     Rect objectRect;
-    objectGetRect(obj, &objectRect);
+    if (needRect) objectGetRect(obj, &objectRect);
 
     if (obj->lightDistance > 8) {
         obj->lightDistance = 8;
@@ -4530,9 +4550,11 @@ static int _obj_adjust_light(Object* obj, int a2, Rect* rect)
                                 }
 
                                 if (objectListNode->obj->elevation == obj->elevation) {
-                                    Rect v29;
-                                    objectGetRect(objectListNode->obj, &v29);
-                                    rectUnion(&objectRect, &v29, &objectRect);
+                                    if (needRect) {
+                                        Rect v29;
+                                        objectGetRect(objectListNode->obj, &v29);
+                                        rectUnion(&objectRect, &v29, &objectRect);
+                                    }
 
                                     v14 = (objectListNode->obj->flags & OBJECT_LIGHT_THRU) == 0;
 

@@ -5,6 +5,7 @@
 #include <array>
 #include <string>
 #include <cstring>
+#include <cstdlib>
 #include <cstdio>
 #include "art.h"
 #include "color.h"
@@ -40,15 +41,22 @@ inline constexpr Page pages[] = {
     {"CHARACTER & PIP-BOY", "CHARACTER", {"Touch CHAR for character stats.", "D-pad Up/Down: Scroll", "R / L: Left / right-click", "A / B: Confirm / close dialogs", "Touch PIP to open Pip-Boy.", "Circle Pad / D-pad: Cursor", "A / R: Select Pip-Boy entry", "Touch the displayed buttons."}},
     {"BEGINNER TIPS", "BEGINNER TIPS", {"Talk to people for quests.", "Save often in multiple slots.", "L: Switch cursor modes", "Use the skill menu for actions.", "Pip-Boy shows quest progress.", "Keep enough AP to move.", "You can avoid some fights.", "Options > Controls: This guide"}},
     {"MODS & INSTALL", "MODS & INSTALL", {"Mods are downloaded separately.", "Use the GitHub install guide.", "Et Tu / Nevada / Sonora: games", "UPU: Fallout 2 enhancements", "Install each in its own profile.", "Select mod, then relaunch.", "Profiles keep separate saves.", "Some PC mods are incompatible."}},
+    {"ADVANCED SETTINGS", "ADVANCED", {"Options > Control Settings", "L / R: Change settings tab", "PRESETS: Choose Touch Play", "Knob: Joystick / Touch Pad", "Cursor: 50 / 150 / 250%", "ADVANCED: Deadzone / camera", "Movement: DIRECT sensitivity", "RESET twice; APPLY to save"}},
+    {"GAMEPLAY OPTIONS", "GAMEPLAY", {"Hold START, then tap R: Save", "Hold START, then tap L: Load", "Confirm before quick load", "GAMEPLAY: Camera follow", "Manual pan overrides follow", "Remember Zoom: Last zoom", "Unlocks: Top-right picture", "Menus queue unlock popups"}},
     {"NEW 3DS CONTROLS", "NEW 3DS", {"", "", "", "", "A still switches focus.", "Circle Pad still moves cursor.", "D-pad overrides C-stick.", "Settings: ddraw.ini"}},
 };
 inline constexpr int kPageCount = sizeof(pages)/sizeof(pages[0]);
 inline constexpr int kTopX = 120, kBottomX = 160, kBottomY = 240;
 struct Hit { int x,y,w,h; };
 inline constexpr Hit choiceRect(int index, int count) {
+    if(count>9)return {12+(index%2)*152,32+(index/2)*30,144,26};
     if (index == count) return {count == 9 ? 164 : 88, 180, 144, 30};
     return {12 + (index % 2)*152, 36 + (index/2)*36, 144, 30};
 }
+inline constexpr bool guideLayoutValid(int count) {
+    for(int i=0;i<=count;++i){const auto a=choiceRect(i,count);if(a.x<0||a.y<0||a.x+a.w>320||a.y+a.h>219)return false;for(int j=0;j<i;++j){const auto b=choiceRect(j,count);if(a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h)return false;}}return true;
+}
+static_assert(guideLayoutValid(kPageCount)&&guideLayoutValid(kPageCount-1),"Guide buttons must fit both models");
 inline int touchChoice(int x, int y, int count) {
     for (int i=0;i<=count;++i) {
         const auto r=choiceRect(i,count);
@@ -67,7 +75,7 @@ inline int cardId(int page) {
         case 5: return statGetFrmId(STAT_STRENGTH);
         case 6: return statGetFrmId(STAT_INTELLIGENCE);
         case 7: return skillGetFrmId(SKILL_REPAIR);
-        case 8: return skillGetFrmId(SKILL_SCIENCE);
+        case 10: return skillGetFrmId(SKILL_SCIENCE);
         default: return -1;
     }
 }
@@ -224,9 +232,9 @@ inline bool drawTouchPlayCard(int win, int x, int y) {
         for (int col=-previewRadius; col<=previewRadius; ++col) {
             const int scaledRow = row*previewRadius/previewRadiusY;
             const int distance = scaledRow*scaledRow+col*col;
-            if (distance<=previewRadius*previewRadius) {
+            if (ctrTouchSquarePad() || distance<=previewRadius*previewRadius) {
                 dst[(panelY+scaleY(cy)+row)*640+x+scaleX(cx)+col] =
-                    distance>(previewRadius-2)*(previewRadius-2) ? rim : distance<36 ? cap : well;
+                    ctrTouchSquarePad() ? ((std::abs(col)==previewRadius || std::abs(row)==previewRadiusY)?rim:_colorTable[132]) : distance>(previewRadius-2)*(previewRadius-2) ? rim : distance<36 ? cap : well;
             }
         }
     }
@@ -234,13 +242,14 @@ inline bool drawTouchPlayCard(int win, int x, int y) {
     label(win,x,y,width,14,"TOUCH PLAY",amber,true);
     label(win,x+scaleX(directToggle.x),panelY+scaleY(directToggle.y),scaleX(directToggle.w),10,"DIRECT",amber,true);
     label(win,x+scaleX(runToggle.x),panelY+scaleY(runToggle.y),scaleX(runToggle.w),10,"AUTO RUN",amber,true);
-    label(win,x+scaleX(218),panelY+scaleY(219),scaleX(94),10,"TURN / END",amber,true);
+    const auto combatBox=hudTiles[CombatTile].dst;
+    label(win,x+scaleX(combatBox.x),panelY+scaleY(combatBox.y),scaleX(combatBox.w),scaleY(combatBox.h),"TURN / END",amber,true);
     return true;
 }
 // Two-screen layout thumbnails. The gameplay scene is a schematic, while
 // HUD portions use the original interface FRM and the actual Touch Play boxes.
 // Drawing directly into the modal avoids screenshots, extra files and GPU state.
-inline void presetPreview(int win,int preset,int x,int y,int w,int h,const FrmImage& hud,const FrmImage& mapFace) {
+inline void presetPreview(int win,int preset,int x,int y,int w,int h,const FrmImage& hud,const FrmImage& mapFace,bool square=ctrTouchSquarePad()) {
     const bool sideBySide=h<50;
     const int topH=sideBySide?std::min(h,(w-3)/3):(h-3)/2;
     const int botH=sideBySide?topH:h-3-topH;
@@ -285,8 +294,8 @@ inline void presetPreview(int win,int preset,int x,int y,int w,int h,const FrmIm
         for(const auto& t:{directToggle,runToggle}){const auto b=scaled(t);if(b.w>0&&b.h>0)windowFill(win,b.x,b.y,b.w,b.h,black);}
         const int r=std::max(1,radius*hh/240),mx=hx+cx*hw/320,my=hy+cy*hh/240;
         auto* out=windowGetBuffer(win);
-        for(int j=-r;j<=r;++j)for(int i=-r;i<=r;++i)if(i*i+j*j<=r*r)
-            out[(my+j)*640+mx+i]=i*i+j*j<=r*r/4?metal:_colorTable[4228];
+        for(int j=-r;j<=r;++j)for(int i=-r;i<=r;++i)if(square || i*i+j*j<=r*r)
+            out[(my+j)*640+mx+i]=square?(std::max(std::abs(i),std::abs(j))==r?metal:_colorTable[132]):i*i+j*j<=r*r/4?metal:_colorTable[4228];
     }else {
         // Classic and Alternative both have the real two-row HUD, but on
         // opposite screens. The gameplay schematic makes this unmistakable.
@@ -338,11 +347,11 @@ inline void draw(int win, const FrmImage& pip, const FrmImage& panel, const FrmI
             if(i==7) line="Select DONE to save.";
         }
         if (ctrTouchPlay() && opened == 1) {
-            static const char* combat[]={"Move pointer to a target","L / ACTION: Cursor mode","R / INTERACT: Use target","Red switch by weapon: Hands","AP lights above weapon","TURN: Finish your turn","END: Attempt to leave combat","Movement consumes AP"};
+            static const char* combat[]={"Red TARGET / LOG above HP","PREV / NEXT: Cycle enemies","RELOAD: Reload active weapon","AIM then R: Choose body part","R / INTERACT: Attack or move","Yellow lamps: AP cost preview","TURN: Finish your turn","CMBT: Try to end combat"};
             line=combat[i];
         }
         if (ctrTouchPlay() && opened == 3) {
-            static const char* inv[]={"Tap INV on the control panel","Touch item to select","Drag items into equip slots","Check weight and quantity","L: Change cursor mode","Use equipped items in game","Check your carry weight","Tap DONE to close inventory"};
+            static const char* inv[]={"Tap INV to open inventory","Tap item: Floating action icons","Tap icon: Perform item action","Drag item: Move or equip","Tap outside: Close action menu","Top screen: Item details","Loot / barter: Tap or drag","Tap DONE to close inventory"};
             line=inv[i];
         }
         if (opened==6 && i==3) line="Control Settings: Cursor speed";
@@ -496,16 +505,30 @@ inline void ctrControlSettingsMenu() {
     sliderOn.lock(buildFid(OBJ_TYPE_INTERFACE,247,0,0,0));
     int chosen=previousPreset; bool done=false, failed=false;
     bool swapped=ctrTouchControlsSwapped();
+    bool square=ctrTouchSquarePad();
     const bool direct=ctrTouchPlay() && ctrDirectMovement();
     int focus=chosen;
     int speed=ctrCursorSpeedPercent(); bool speedDrag=false;
-    constexpr int speedRow=4, applyRow=5, backRow=6;
+    auto advanced=ctrAdvancedControls();
+    bool advancedTab=false, confirmReset=false;
+    int tab=0,gameplayFocus=0;
+    constexpr Hit tabGameplay{212,3,96,18};
+    constexpr Hit gameplayRows[]={{12,38,296,55},{12,103,296,55},{12,202,144,24},{164,202,144,24}};
+    auto toggleGameplay=[&](int i)->bool& {return i==0?advanced.follow:advanced.rememberZoom;};
+    int advancedFocus=0, advancedDrag=-1;
+    constexpr Hit tabBasic{12,3,96,18},tabAdvanced{112,3,96,18};
+    constexpr Hit advancedRows[]={{12,23,296,51},{12,76,296,51},{12,129,296,51},{12,182,296,18},{12,202,144,24},{164,202,144,24}};
+    const char* advancedNames[]={"TOUCH DEADZONE","CAMERA SPEED","MOVEMENT SENSITIVITY"};
+    auto valueAt=[&](int i)->int& {return i==0?advanced.deadzone:i==1?advanced.camera:advanced.movement;};
+    auto switchTab=[&](int next){tab=next;advancedTab=next==1;speedDrag=false;advancedDrag=-1;confirmReset=false;};
+
+    constexpr int swapRow=3, styleRow=4, speedRow=5, applyRow=6, backRow=7;
     // Align knob coordinates with the full Preferences panel (10px border,
     // source track 35px below its top). Keep all hit regions inside 320x240.
     constexpr int trackX=22,trackY=184,trackW=276,knobW=21,knobH=12;
     constexpr int sliderLeft=trackX+knobW/2,sliderRight=trackX+trackW-knobW+knobW/2;
-    constexpr Hit buttons[]={{12,25,296,32},{12,59,296,32},{12,93,296,32},{12,127,296,20},{12,149,296,51},{12,202,144,24},{164,202,144,24}};
-    const char* names[]={"CLASSIC 3DS","ALTERNATIVE 3DS","TOUCH PLAY","SWAP JOYSTICKS","CURSOR SPEED","APPLY","BACK"};
+    constexpr Hit buttons[]={{12,23,296,28},{12,52,296,28},{12,81,296,28},{12,110,296,18},{12,129,296,18},{12,149,296,51},{12,202,144,24},{164,202,144,24}};
+    const char* names[]={"CLASSIC 3DS","ALTERNATIVE 3DS","TOUCH PLAY","SWAP JOYSTICKS","TOUCH STYLE","CURSOR SPEED","APPLY","BACK"};
     const char* classic[]={"Gameplay: Top screen","Touch: Interface","Circle Pad: Cursor","D-pad: Camera","R / L: Mouse clicks","A: Switch focus"};
     const char* alt[]={"Gameplay: Bottom screen","Touch: Move / interact","Circle Pad: Camera","D-pad: Menu buttons","A: Confirm; B: Back","R / L: Mouse clicks"};
     const char* presetNames[]={"CLASSIC 3DS","ALTERNATIVE 3DS","TOUCH PLAY"};
@@ -516,54 +539,117 @@ inline void ctrControlSettingsMenu() {
         label(win,kTopX+30,31,340,15,"PIP-BOY 2000 / CONTROL SETTINGS",bright,true);
         windowFill(win,kTopX+30,48,340,1,green);
         label(win,kTopX+30,53,340,15,presetNames[chosen],green,true);
-        presetPreview(win,chosen,kTopX+252,74,112,106,previewHud,previewMap);
-        const char* touch[]={"Gameplay: Top screen",(!direct&&swapped)?"Touch stick: Camera":"Touch stick: Cursor",direct?"Circle Pad: Move character":swapped?"Circle Pad: Cursor":"Circle Pad: Camera",direct?"ABXY / D-pad: Camera":"C-stick / D-pad: Camera","R: Interact / L: Mode","Tap INTERACT / ACTION"};
+        presetPreview(win,chosen,kTopX+252,74,112,106,previewHud,previewMap,square);
+        const char* touch[]={"Gameplay: Top screen",(!direct&&swapped)?(square?"Touch pad: Camera":"Touch stick: Camera"):(square?"Touch pad: Cursor":"Touch stick: Cursor"),direct?"Circle Pad: Move character":swapped?"Circle Pad: Cursor":"Circle Pad: Camera",direct?"ABXY / D-pad: Camera":"C-stick / D-pad: Camera","R: Interact / L: Mode","Tap INTERACT / ACTION"};
         for(int i=0;i<6;++i) label(win,kTopX+30,74+i*18,220,16,(chosen==2?touch:chosen==1?alt:classic)[i],green);
-        label(win,kTopX+30,188,340,14,chosen==2?"DIRECT / AUTO RUN: Touch panel":"Running: Options > Preferences",green);
+        label(win,kTopX+30,188,340,14,chosen==2?(square?"STYLE: TOUCH PAD / DIRECT / AUTO RUN":"STYLE: JOYSTICK / DIRECT / AUTO RUN"):"Running: Options > Preferences",green);
         label(win,kTopX+30,204,340,12,failed?"SAVE FAILED - CHECK SD CARD":chosen?"Experimental preset":"Original control preset",bright);
         controlPanel(win,panel);
-        label(win,kBottomX+12,kBottomY+7,296,14,"SELECT CONTROL PRESET",_colorTable[18979],true);
-        for(int i=0;i<7;++i) {
+        for(int i=0;i<3;++i) {
+            const auto r=i==0?tabBasic:i==1?tabAdvanced:tabGameplay; const bool active=tab==i;
+            settingsPlate(win,active&&validImage(down)?down:up,kBottomX+r.x,kBottomY+r.y,r.w,r.h);
+            label(win,kBottomX+r.x,kBottomY+r.y+3,r.w,12,i==0?"PRESETS":i==1?"ADVANCED":"GAMEPLAY",active?green:_colorTable[18979],true);
+        }
+        if(tab==2) {
+            pipScreen(win,background,kTopX,0,400);
+            label(win,kTopX+30,31,340,15,"PIP-BOY 2000 / GAMEPLAY",bright,true);
+            windowFill(win,kTopX+30,48,340,1,green);
+            const char* lines[]={"START + R: Quick save","START + L: Quick load (confirm)","Hold START first, then shoulder.","Camera follow: exploration / combat","Camera follow: smooth viewport pan","Remember last zoom across restarts"};
+            for(int i=0;i<6;++i)label(win,kTopX+30,65+i*23,340,16,lines[i],green);
+            const char* labels[]={"CAMERA FOLLOW","REMEMBER ZOOM","APPLY","BACK"};
+            for(int i=0;i<4;++i) {
+                const auto r=gameplayRows[i]; const bool active=i==gameplayFocus;
+                settingsPlate(win,active&&validImage(down)?down:up,kBottomX+r.x,kBottomY+r.y,r.w,r.h);
+                if(i<2) {
+                    auto* out=windowGetBuffer(win)+(kBottomY+r.y+8)*640+kBottomX+r.x+14;
+                    ctr_pref_switch::paint(out,640,28,28,rotary,toggleGameplay(i));
+                    char title[48];std::snprintf(title,sizeof(title),"%s: %s",labels[i],toggleGameplay(i)?"ON":"OFF");
+                    label(win,kBottomX+r.x+48,kBottomY+r.y+15,r.w-55,14,title,active?green:_colorTable[18979]);
+                } else label(win,kBottomX+r.x,kBottomY+r.y+6,r.w,12,labels[i],active?green:_colorTable[18979],true);
+            }
+            label(win,kBottomX+12,kBottomY+228,296,10,"L/R: TAB  D-PAD: SELECT  A: OK  B: BACK",bright,true);
+            windowRefresh(win);ctr_gfx_invalidate();return;
+        }
+        if(advancedTab) {
+            // The existing top CRT becomes a context-sensitive guide, leaving the presets untouched.
+            pipScreen(win,background,kTopX,0,400);
+            label(win,kTopX+30,31,340,15,"PIP-BOY 2000 / ADVANCED CONTROLS",bright,true);
+            windowFill(win,kTopX+30,48,340,1,green);
+            const char* descriptions[][4]={{"Touch joystick and pad only","Smaller: quicker response","Larger: less accidental movement","Default: 15%"},{"Gameplay camera panning","D-pad / Circle Pad / C-stick","Map edge: original maximum rate","Default: 100%"},{"DIRECT mode physical Circle Pad","Higher: less stick travel needed","Walking speed and AP unchanged","Default: 100%"},{"Restore control adjustments","Cursor speed and touch style reset","Current preset and saves retained","Press RESET twice to confirm"},{"Save both control pages","Changes take effect on exit","Existing save files unaffected",""},{"Discard both pages' edits","Return without saving","",""}};
+            for(int i=0;i<4;++i) label(win,kTopX+30,68+i*25,340,16,descriptions[advancedFocus][i],green);
+            label(win,kTopX+30,204,340,12,failed?"SAVE FAILED - CHECK SD CARD":confirmReset?"CONFIRM RESET: PRESS RESET AGAIN":"L / R: SWITCH TAB",bright);
+            for(int i=0;i<6;++i) {
+                const auto r=advancedRows[i]; const bool active=i==advancedFocus;
+                if(i<3) {
+                    settingsSliderPanel(win,prefs,up,kBottomX+r.x,kBottomY+r.y,r.w,r.h);
+                    char title[48]; std::snprintf(title,sizeof(title),"%s: %d%%",advancedNames[i],valueAt(i));
+                    label(win,kBottomX+r.x+10,kBottomY+r.y+5,r.w-20,12,title,active?green:_colorTable[18979],true);
+                    label(win,kBottomX+sliderLeft-22,kBottomY+r.y+22,45,11,i==0?"LOW":"SLOW",_colorTable[18979],true);
+                    label(win,kBottomX+sliderRight-22,kBottomY+r.y+22,45,11,i==0?"HIGH":"FAST",_colorTable[18979],true);
+                    const int knobX=ctr_advanced::position(valueAt(i),ctr_advanced::ranges[i],sliderLeft,sliderRight)-knobW/2;
+                    buttonArt(win,advancedDrag==i&&validImage(sliderOn)?sliderOn:sliderOff,kBottomX+knobX,kBottomY+r.y+35,knobW,knobH,false);
+                } else {
+                    settingsPlate(win,active&&validImage(down)?down:up,kBottomX+r.x,kBottomY+r.y,r.w,r.h);
+                    label(win,kBottomX+r.x,kBottomY+r.y+(r.h-12)/2,r.w,12,i==3?(confirmReset?"CONFIRM RESET":"RESET CONTROLS"):i==4?"APPLY":"BACK",active?green:_colorTable[18979],true);
+                }
+            }
+            label(win,kBottomX+12,kBottomY+228,296,10,"L/R: TAB  D-PAD: ADJUST  A: OK  B: BACK",bright,true);
+            windowRefresh(win); ctr_gfx_invalidate(); return;
+        }
+        for(int i=0;i<8;++i) {
             const auto r=buttons[i]; const bool active=i==focus;
             if(i==speedRow) {
                 settingsSliderPanel(win,prefs,up,kBottomX+r.x,kBottomY+r.y,r.w,r.h);
                 char title[40]; std::snprintf(title,sizeof(title),"CURSOR SPEED: %d%%",speed);
                 label(win,kBottomX+r.x+10,kBottomY+r.y+5,r.w-20,12,title,active?green:_colorTable[18979],true);
-                label(win,kBottomX+trackX+4,kBottomY+r.y+22,70,11,"SLOW",_colorTable[18979]);
-                label(win,kBottomX+125,kBottomY+r.y+22,70,11,"NORMAL",_colorTable[18979],true);
-                label(win,kBottomX+trackX+trackW-74,kBottomY+r.y+22,70,11,"FAST",_colorTable[18979],true);
+                // The midpoint of the 50-250% track is NORMAL.
+                label(win,kBottomX+sliderLeft-22,kBottomY+r.y+22,45,11,"SLOW",_colorTable[18979],true);
+                label(win,kBottomX+ctr_cursor_speed::position(ctr_cursor_speed::normal,sliderLeft,sliderRight)-30,kBottomY+r.y+22,61,11,"NORMAL",_colorTable[18979],true);
+                label(win,kBottomX+sliderRight-22,kBottomY+r.y+22,45,11,"FAST",_colorTable[18979],true);
                 const int knobX=ctr_cursor_speed::position(speed,sliderLeft,sliderRight)-knobW/2;
                 const auto& knob=speedDrag && validImage(sliderOn)?sliderOn:sliderOff;
                 buttonArt(win,knob,kBottomX+knobX,kBottomY+trackY,knobW,knobH,false);
                 continue;
             }
             settingsPlate(win,active && validImage(down)?down:up,kBottomX+r.x,kBottomY+r.y,r.w,r.h);
-            const bool setting=i==3;
+            const bool setting=i==swapRow||i==styleRow;
             const auto& lamp=(i<3?i==chosen:active) && validImage(lampDown)?lampDown:lampUp;
             if(setting) {
                 auto* out=windowGetBuffer(win)+(kBottomY+r.y+2)*640+kBottomX+r.x+10;
-                ctr_pref_switch::paint(out,640,15,16,rotary,swapped);
+                if(!ctr_pref_switch::paint(out,640,14,14,rotary,i==styleRow?square:swapped)) {
+                    windowFill(win,kBottomX+r.x+10,kBottomY+r.y+2,14,14,_colorTable[4228]);
+                    windowFill(win,kBottomX+r.x+10+((i==styleRow?square:swapped)?8:2),kBottomY+r.y+4,3,10,green);
+                }
             } else if(validImage(lamp)) {
                 const int lw=std::min(18,lamp.getWidth());
                 const int lh=std::max(1,std::min(18,lw*lamp.getHeight()/lamp.getWidth()));
                 buttonArt(win,lamp,kBottomX+r.x+10,kBottomY+r.y+(r.h-lh)/2,lw,lh,false);
             }
-            const char* text=i==3?(chosen!=2?"SWAP (TOUCH ONLY)":swapped?"SWAP JOYSTICKS: ON":"SWAP JOYSTICKS: OFF"):names[i];
+            const char* text=i==swapRow?(chosen!=2?"SWAP (TOUCH ONLY)":swapped?"SWAP JOYSTICKS: ON":"SWAP JOYSTICKS: OFF"):
+                i==styleRow?(chosen!=2?"STYLE (TOUCH ONLY)":square?"STYLE: TOUCH PAD":"STYLE: JOYSTICK"):names[i];
             if(i<3) {
                 label(win,kBottomX+r.x+32,kBottomY+r.y+4,166,12,text,active?green:_colorTable[18979]);
                 label(win,kBottomX+r.x+32,kBottomY+r.y+18,166,10,i==1?"GAME BOTTOM / HUD TOP":"GAME TOP / HUD BOTTOM",_colorTable[32747]);
-                presetPreview(win,i,kBottomX+r.x+204,kBottomY+r.y+4,86,r.h-8,previewHud,previewMap);
+                presetPreview(win,i,kBottomX+r.x+204,kBottomY+r.y+4,86,r.h-8,previewHud,previewMap,square);
             } else label(win,kBottomX+r.x+32,kBottomY+r.y+(r.h-12)/2,r.w-40,12,text,active?green:_colorTable[18979],true);
         }
-        label(win,kBottomX+12,kBottomY+228,296,10,"D-PAD: SELECT / ADJUST   A: OK   B: BACK",bright,true);
+        label(win,kBottomX+12,kBottomY+228,296,10,"L/R: TAB  D-PAD: ADJUST  A: OK  B: BACK",bright,true);
         windowRefresh(win); ctr_gfx_invalidate();
     };
     auto activate=[&](int choice) {
         if(choice<3) { chosen=choice; focus=choice; failed=false; }
-        else if(choice==3) { if(chosen==2) swapped=!swapped; failed=false; }
+        else if(choice==swapRow) { if(chosen==2) swapped=!swapped; failed=false; }
+        else if(choice==styleRow) { if(chosen==2) square=!square; failed=false; }
         else if(choice==speedRow) { /* D-pad left/right or drag to adjust. */ }
-        else if(choice==applyRow) { if((chosen==ctrControlPreset()&&swapped==ctrTouchControlsSwapped()&&speed==ctrCursorSpeedPercent()) || ctrSetControlPreset(chosen,swapped,speed)) done=true; else failed=true; }
+        else if(choice==applyRow) { if((chosen==ctrControlPreset()&&swapped==ctrTouchControlsSwapped()&&speed==ctrCursorSpeedPercent()&&square==ctrTouchSquarePad()&&advanced==ctrAdvancedControls()) || ctrSetControlSettings(chosen,swapped,speed,square,advanced)) done=true; else failed=true; }
         else done=true;
+    };
+    auto activateAdvanced=[&](int i) {
+        if(i==3) {
+            if(confirmReset) { advanced={}; speed=ctr_cursor_speed::normal; swapped=false; square=true; confirmReset=false; failed=false; }
+            else confirmReset=true;
+        } else if(i==4) { confirmReset=false; activate(applyRow); }
+        else if(i==5) done=true;
     };
     u32 previous=ctr_input.frame.kHeld;
     drawSettings();
@@ -571,13 +657,69 @@ inline void ctrControlSettingsMenu() {
         sharedFpsLimiter.mark();
         const int key=inputGetInput();
         const u32 held=ctr_input.frame.kHeld, pressed=held & ~previous; previous=held;
-        const int oldFocus=focus; const int oldChosen=chosen; const bool oldFailed=failed; const bool oldSwapped=swapped;
+        const auto contains=[](const Hit& r,int px,int py){return px>=r.x && px<r.x+r.w && py>=r.y && py<r.y+r.h;};
+        if(pressed & (KEY_L|KEY_R)) {switchTab((tab+((pressed&KEY_R)?1:2))%3); drawSettings(); renderPresent(); sharedFpsLimiter.throttle(); continue;}
+        if(tab==2) {
+            const auto before=advanced;const int old=gameplayFocus;
+            auto act=[&](int i){if(i<2)toggleGameplay(i)=!toggleGameplay(i);else if(i==2)activate(applyRow);else done=true;};
+            if(pressed&KEY_DUP)gameplayFocus=gameplayFocus>=2?1:std::max(0,gameplayFocus-1);
+            if(pressed&KEY_DDOWN)gameplayFocus=gameplayFocus>=2?gameplayFocus:std::min(2,gameplayFocus+1);
+            if(gameplayFocus>=2) {if(pressed&KEY_DLEFT)gameplayFocus=2;if(pressed&KEY_DRIGHT)gameplayFocus=3;}
+            if((pressed&KEY_A)||key==KEY_RETURN)act(gameplayFocus);
+            if((pressed&KEY_B)||key==KEY_ESCAPE)done=true;
+            int x,y;if(!done&&ctr_input_take_help_touch(&x,&y)) {
+                if(contains(tabBasic,x,y))switchTab(0);else if(contains(tabAdvanced,x,y))switchTab(1);
+                else for(int i=0;i<4;++i)if(contains(gameplayRows[i],x,y)){gameplayFocus=i;act(i);break;}
+            }
+            Gesture gesture;while(touch_get_gesture(&gesture)){}
+            if(!done&&(tab!=2||old!=gameplayFocus||!(before==advanced)||failed))drawSettings();
+            renderPresent();sharedFpsLimiter.throttle();continue;
+        }
+        if(advancedTab) {
+            const auto oldAdvanced=advanced; const int oldAF=advancedFocus,oldAD=advancedDrag; const bool oldReset=confirmReset,oldFailure=failed;
+            if(pressed & KEY_DUP) advancedFocus=advancedFocus>=4?3:std::max(0,advancedFocus-1);
+            if(pressed & KEY_DDOWN) advancedFocus=advancedFocus>=4?advancedFocus:std::min(4,advancedFocus+1);
+            if(advancedFocus!=3) confirmReset=false;
+            if(advancedFocus<3) {
+                const auto range=ctr_advanced::ranges[advancedFocus];
+                if(pressed & KEY_DLEFT) valueAt(advancedFocus)=ctr_advanced::normalize(valueAt(advancedFocus)-range.step,range);
+                if(pressed & KEY_DRIGHT) valueAt(advancedFocus)=ctr_advanced::normalize(valueAt(advancedFocus)+range.step,range);
+            } else if(advancedFocus>=4) {
+                if(pressed & KEY_DLEFT) advancedFocus=4;
+                if(pressed & KEY_DRIGHT) advancedFocus=5;
+            }
+            if((pressed & KEY_A)||key==KEY_RETURN) activateAdvanced(advancedFocus);
+            if((pressed & KEY_B)||key==KEY_ESCAPE) done=true;
+            if(!done && (held & KEY_TOUCH)) {
+                touchPosition pos; hidTouchRead(&pos);
+                if(pressed & KEY_TOUCH) for(int i=0;i<3;++i) if(contains(advancedRows[i],pos.px,pos.py)) advancedDrag=i;
+                if(advancedDrag>=0) {advancedFocus=advancedDrag;confirmReset=false;valueAt(advancedDrag)=ctr_advanced::fromPosition(pos.px,ctr_advanced::ranges[advancedDrag],sliderLeft,sliderRight);}
+            } else advancedDrag=-1;
+            int x,y;
+            if(!done && ctr_input_take_help_touch(&x,&y) && advancedDrag<0 && oldAD<0) {
+                if(contains(tabBasic,x,y)) switchTab(0);
+                else if(contains(tabGameplay,x,y)) switchTab(2);
+                else for(int i=0;i<6;++i) if(contains(advancedRows[i],x,y)) {
+                    advancedFocus=i; if(i!=3)confirmReset=false;
+                    if(i<3) valueAt(i)=ctr_advanced::fromPosition(x,ctr_advanced::ranges[i],sliderLeft,sliderRight);
+                    else activateAdvanced(i);
+                    break;
+                }
+            }
+            Gesture gesture; while(touch_get_gesture(&gesture)) {}
+            if(!done && (tab!=1 || !(oldAdvanced==advanced) || oldAF!=advancedFocus || oldAD!=advancedDrag || oldReset!=confirmReset || oldFailure!=failed)) drawSettings();
+            renderPresent(); sharedFpsLimiter.throttle(); continue;
+        }
+        const int oldFocus=focus; const int oldChosen=chosen; const bool oldFailed=failed; const bool oldSwapped=swapped; const bool oldSquare=square;
         const int oldSpeed=speed; const bool oldDrag=speedDrag;
         if(pressed & KEY_DUP) focus=focus>=applyRow?speedRow:std::max(0,focus-1);
         if(pressed & KEY_DDOWN) focus=focus>=applyRow?focus:std::min(applyRow,focus+1);
         if(focus==speedRow) {
             if(pressed & KEY_DLEFT) speed=ctr_cursor_speed::normalize(speed-ctr_cursor_speed::increment);
             if(pressed & KEY_DRIGHT) speed=ctr_cursor_speed::normalize(speed+ctr_cursor_speed::increment);
+        } else if(focus==styleRow && chosen==2) {
+            if(pressed & KEY_DLEFT) square=false;
+            if(pressed & KEY_DRIGHT) square=true;
         } else if(focus>=applyRow) {
             if(pressed & KEY_DLEFT) focus=applyRow;
             if(pressed & KEY_DRIGHT) focus=backRow;
@@ -585,7 +727,6 @@ inline void ctrControlSettingsMenu() {
         if((pressed & KEY_A) || key==KEY_RETURN) activate(focus);
         if((pressed & KEY_B) || key==KEY_ESCAPE) done=true;
         int x,y;
-        const auto contains=[](const Hit& r,int px,int py){return px>=r.x && px<r.x+r.w && py>=r.y && py<r.y+r.h;};
         // Capture only presses that start in the slider row. Native samples
         // keep it draggable even if SDL does not emit motion events.
         if(!done && (held & KEY_TOUCH)) {
@@ -594,7 +735,9 @@ inline void ctrControlSettingsMenu() {
             if(speedDrag) {focus=speedRow;speed=ctr_cursor_speed::fromPosition(pos.px,sliderLeft,sliderRight);}
         } else speedDrag=false;
         if(!done && ctr_input_take_help_touch(&x,&y) && !speedDrag && !oldDrag) {
-            for(int i=0;i<7;++i) {
+            if(contains(tabAdvanced,x,y)) switchTab(1);
+            else if(contains(tabGameplay,x,y)) switchTab(2);
+            else for(int i=0;i<8;++i) {
                 if(!contains(buttons[i],x,y)) continue;
                 focus=i;
                 if(i==speedRow) {
@@ -605,7 +748,7 @@ inline void ctrControlSettingsMenu() {
             }
         }
         Gesture gesture; while(touch_get_gesture(&gesture)) {}
-        if(!done && (oldFocus!=focus || oldChosen!=chosen || oldFailed!=failed || oldSwapped!=swapped || oldSpeed!=speed || oldDrag!=speedDrag)) drawSettings();
+        if(!done && (tab!=0 || oldFocus!=focus || oldChosen!=chosen || oldFailed!=failed || oldSwapped!=swapped || oldSquare!=square || oldSpeed!=speed || oldDrag!=speedDrag)) drawSettings();
         renderPresent(); sharedFpsLimiter.throttle();
     }
     while(_game_user_wants_to_quit==0 && (ctr_input.frame.kHeld & (KEY_TOUCH|KEY_A|KEY_B))) {

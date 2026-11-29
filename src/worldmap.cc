@@ -36,6 +36,7 @@
 #include "game_sound.h"
 #include "input.h"
 #include "o3ds_menu_profile.h"
+#include "o3ds_alpha8_options.h"
 #include "interface.h"
 #include "item.h"
 #include "kb.h"
@@ -1207,11 +1208,23 @@ int wmWorldMap_load(File* stream)
     for (int tileIndex = 0; tileIndex < numTiles; tileIndex++) {
         TileInfo* tile = &(wmTileInfoList[tileIndex]);
 
-        for (int column = 0; column < SUBTILE_GRID_HEIGHT; column++) {
-            for (int row = 0; row < SUBTILE_GRID_WIDTH; row++) {
-                SubtileInfo* subtile = &(tile->subtiles[column][row]);
+        if (o3dsAlpha8FastLoad()) {
+            // The save stores 42 consecutive big-endian states, not the
+            // in-memory SubtileInfo structs (which contain other fields).
+            int states[SUBTILE_GRID_HEIGHT * SUBTILE_GRID_WIDTH];
+            if (fileReadInt32List(stream, states, SUBTILE_GRID_HEIGHT * SUBTILE_GRID_WIDTH) == -1) return -1;
+            for (int column = 0; column < SUBTILE_GRID_HEIGHT; ++column) {
+                for (int row = 0; row < SUBTILE_GRID_WIDTH; ++row) {
+                    tile->subtiles[column][row].state = states[column * SUBTILE_GRID_WIDTH + row];
+                }
+            }
+        } else {
+            for (int column = 0; column < SUBTILE_GRID_HEIGHT; column++) {
+                for (int row = 0; row < SUBTILE_GRID_WIDTH; row++) {
+                    SubtileInfo* subtile = &(tile->subtiles[column][row]);
 
-                if (fileReadInt32(stream, &(subtile->state)) == -1) return -1;
+                    if (fileReadInt32(stream, &(subtile->state)) == -1) return -1;
+                }
             }
         }
     }

@@ -6,6 +6,8 @@
 #include <time.h>
 
 #include <algorithm>
+#include <memory>
+#include <new>
 
 #include "art.h"
 #include "automap.h"
@@ -37,6 +39,8 @@
 #include "mouse.h"
 #include "object.h"
 #include "o3ds_load_profile.h"
+#include "o3ds_alpha4_options.h"
+#include "o3ds_alpha5_options.h"
 #include "o3ds_v7_options.h"
 #include "o3ds_party_snapshot.h"
 #include "party_member.h"
@@ -62,6 +66,7 @@
 #include "window_manager.h"
 #ifdef __3DS__
 #include "platform/ctr/ctr_rectmap.h"
+#include "platform/ctr/ctr_achievements.h"
 #include "platform/ctr/ctr_gfx.h"
 #include "platform/ctr/ctr_input.h"
 #endif
@@ -1846,6 +1851,11 @@ static int lsgLoadGameInSlot(int slot)
 
     // SFALL: Start global scripts.
     sfall_gl_scr_exec_start_proc();
+#ifdef __3DS__
+    profile.mark("post_load_setup");
+    ctr_ach::scan(true);
+    profile.mark("achievement_sync");
+#endif
 
     profile.finish();
     return 0;
@@ -2677,12 +2687,44 @@ static int _SlotMap2Game(File* stream)
     snprintf(_str0, sizeof(_str0), "%s\\%s\\%s", _patches, "MAPS", "AUTOMAP.DB");
     compat_remove(_str0);
     profile.mark("erase_working_files");
+#ifdef __3DS__
+    const bool alpha4 = o3dsAlpha4FastLoad();
+    // Separate read and write costs, and count how many records actually
+    // qualify for deferral. Only sample the clock with profiling enabled.
+    const bool detail = o3dsAlpha5FastLoad() && profile.enabled();
+    unsigned int eligible = 0, deferred = 0, copied = 0, reused = 0;
+    unsigned int checksMs = 0, readMs = 0, copyMs = 0, rememberMs = 0;
+    auto tick = [&]() -> unsigned int { return detail ? getTicks() : 0; };
+    // Resolve configured names once rather than reopening the prototype list
+    // for each duplicate-name check. Bound heap use and retain legacy fallback.
+    std::unique_ptr<char[]> names;
+    if (alpha4 && gPartyMemberDescriptionsLength > 1 && gPartyMemberDescriptionsLength <= 64) {
+        names.reset(new (std::nothrow) char[gPartyMemberDescriptionsLength * COMPAT_MAX_PATH]());
+        if (names) {
+            for (int i = 1; i < gPartyMemberDescriptionsLength; ++i) {
+                if (gPartyMemberPids[i] == -2) continue;
+                char* name = names.get() + i * COMPAT_MAX_PATH;
+                if (_proto_list_str(gPartyMemberPids[i], name) != 0) name[0] = '\0';
+            }
+        }
+    }
+    auto lookupName = [&](int i, char* out) {
+        const char* cached = names ? names.get() + i * COMPAT_MAX_PATH : nullptr;
+        if (cached && *cached) { strcpy(out, cached); return 0; }
+        return _proto_list_str(gPartyMemberPids[i], out);
+    };
+    profile.mark("prepare_companion_names");
+#endif
 
     for (int index = 1; index < gPartyMemberDescriptionsLength; index += 1) {
         int pid = gPartyMemberPids[index];
         if (pid != -2) {
             char protoPath[COMPAT_MAX_PATH];
+#ifdef __3DS__
+            if (lookupName(index, protoPath) == 0) {
+#else
             if (_proto_list_str(pid, protoPath) == 0) {
+#endif
                 const char* basePath = PID_TYPE(pid) == OBJ_TYPE_CRITTER
                     ? PROTO_DIR_NAME "\\" CRITTERS_DIR_NAME
                     : PROTO_DIR_NAME "\\" ITEMS_DIR_NAME;
@@ -2693,23 +2735,45 @@ static int _SlotMap2Game(File* stream)
                 unsigned int snapshotSize = 0;
                 // Confirm that no two configured PIDs share the same filename.
                 // Modified/large lists and noncanonical records use V10 I/O.
+                const unsigned int checkStart = tick();
                 bool canDefer = gPartyMemberDescriptionsLength <= 64 && protoCanDeferRestored(pid, protoPath);
                 if (canDefer) {
                     for (int other = 1; other < gPartyMemberDescriptionsLength; ++other) {
                         if (other == index || PID_TYPE(gPartyMemberPids[other]) != OBJ_TYPE_CRITTER) continue;
                         char otherPath[COMPAT_MAX_PATH];
-                        if (_proto_list_str(gPartyMemberPids[other], otherPath) == 0 && compat_stricmp(protoPath, otherPath) == 0) {
+                        if (lookupName(other, otherPath) == 0 && compat_stricmp(protoPath, otherPath) == 0) {
                             canDefer = false;
                             break;
                         }
                     }
                 }
+                if (detail) checksMs += tick() - checkStart;
+                bool restoredFromSnapshot = false;
                 if (canDefer) {
+                    if (detail) ++eligible;
+                    const unsigned int readStart = tick();
                     int rc = fileReadSmallDecompressed(_str1, snapshot, sizeof(snapshot), &snapshotSize);
+                    if (detail) readMs += tick() - readStart;
                     if (rc < 0) return -1;
-                    if (rc == 0 && protoDeferRestored(pid, protoPath, snapshot, snapshotSize)) continue;
+                    const unsigned int rememberStart = tick();
+                    bool didDefer = rc == 0 && protoDeferRestored(pid, protoPath, snapshot, snapshotSize);
+                    if (detail) rememberMs += tick() - rememberStart;
+                    if (didDefer) { if (detail) ++deferred; continue; }
+                    if (alpha4 && rc == 0) {
+                        // The complete raw/gzip record has already passed the
+                        // read/CRC checks. Reuse it if it cannot be deferred.
+                        const unsigned int writeStart = tick();
+                        FILE* out = compat_fopen(_str0, "wb");
+                        if (!out) return -1;
+                        bool ok = fwrite(snapshot, 1, snapshotSize, out) == snapshotSize;
+                        if (fclose(out) != 0) ok = false;
+                        if (!ok) return -1;
+                        restoredFromSnapshot = true;
+                        if (detail) { ++reused; copyMs += tick() - writeStart; }
+                    }
                 }
-                if (fileCopyDecompressedSnapshot(_str1, _str0, snapshot, sizeof(snapshot), &snapshotSize) == -1) {
+                const unsigned int copyStart = tick();
+                if (!restoredFromSnapshot && fileCopyDecompressedSnapshot(_str1, _str0, snapshot, sizeof(snapshot), &snapshotSize) == -1) {
 #else
                 if (_gzdecompress_file(_str1, _str0) == -1) {
 #endif
@@ -2717,7 +2781,10 @@ static int _SlotMap2Game(File* stream)
                     return -1;
                 }
 #ifdef __3DS__
+                if (detail && !restoredFromSnapshot) { ++copied; copyMs += tick() - copyStart; }
+                const unsigned int rememberStart = tick();
                 protoRememberRestored(pid, protoPath, snapshot, snapshotSize);
+                if (detail) rememberMs += tick() - rememberStart;
 #endif
             }
         }
@@ -2766,6 +2833,23 @@ static int _SlotMap2Game(File* stream)
 
     profile.mark("load_current_map");
     profile.finish();
+#ifdef __3DS__
+    if (detail) {
+        FILE* log = fopen("sdmc:/3ds/fallout2/o3ds-load-profile.csv", "a");
+        if (log) {
+            fprintf(log, "restore_companion_detail,eligibility_ms,%u\n", checksMs);
+            fprintf(log, "restore_companion_detail,deferred_read_ms,%u\n", readMs);
+            fprintf(log, "restore_companion_detail,copy_or_write_ms,%u\n", copyMs);
+            fprintf(log, "restore_companion_detail,remember_ms,%u\n", rememberMs);
+            fprintf(log, "restore_companion_detail,eligible_count,%u\n", eligible);
+            fprintf(log, "restore_companion_detail,deferred_count,%u\n", deferred);
+            fprintf(log, "restore_companion_detail,full_copy_count,%u\n", copied);
+            fprintf(log, "restore_companion_detail,snapshot_write_count,%u\n", reused);
+            fprintf(log, "restore_companion_detail,saved_map_count,%d\n", fileNameListLength);
+            fclose(log);
+        }
+    }
+#endif
     return 0;
 }
 

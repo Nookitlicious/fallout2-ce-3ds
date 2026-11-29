@@ -6,6 +6,7 @@
 #include "ctr_rectmap.h"
 #include "ctr_main_menu_layout.h"
 #include "ctr_input.h"
+#include "ctr_gameplay_shortcuts.h"
 
 //#include "plib/gnw/gnw.h"
 //#include "game/loadsave.h"
@@ -198,13 +199,19 @@ int setRectMapScaled(bool scaled_rect_top, float rawScaleFactor)
     if (scaled_rect_top)
         scaled_x += roundf(160 - (80 * mappedScaleFactor));
 
+    const bool follow=ctrAdvancedControls().follow;
+    if(follow) {
+        const auto crop=ctr_gameplay::followViewport(scaled_x,scaled_y);
+        scaled_x=crop.width;scaled_y=crop.height;
+    }
     rectMaps[DISPLAY_FIELD][0]->src_w = scaled_x;
     rectMaps[DISPLAY_FIELD][0]->src_h = scaled_y;
 
     offsetX_field_scaled_max = MAX_SCALE_X - scaled_x;
     offsetY_field_scaled_max = MAX_SCALE_Y - scaled_y;
 
-    if (offsetY_field_scaled_max >= 100)
+    if(follow) offsetY_field_scaled_max=std::max(0,380-scaled_y);
+    else if (offsetY_field_scaled_max >= 100)
         offsetY_field_scaled_max -= 100;
 
     if (offsetY_field < 0)
@@ -492,6 +499,7 @@ void ctr_rectmap_init()
     addRectMap(DISPLAY_LOADSAVE_BACK,     1,  20, 440, 290,  20,   0,   0, 320,  40); // frame bottom
 
     addRectMap(DISPLAY_MODS, 0, 160, 240, 320, 240, 0, 0, 320, 240);
+    addRectMap(DISPLAY_CALLED_SHOT, 0, 0, 0, 504, 309, 0, 0, 320, 240);
     addRectMap(DISPLAY_CONTROLS_HELP, 0, 160, 240, 320, 240, 0, 0, 320, 240);
     addRectMap(DISPLAY_OPTIONS,           0,   0,   0, 640, 480,   0,   0, 320, 240); // preferences TODO
 

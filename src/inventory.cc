@@ -1,10 +1,15 @@
 #include "inventory.h"
+#ifdef __3DS__
+#include "platform/ctr/ctr_achievements.h"
+#endif
 
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 #include <algorithm>
+#include <vector>
+#include <cstdlib>
 
 #include "actions.h"
 #include "animation.h"
@@ -50,6 +55,8 @@
 #include "platform/ctr/ctr_rectmap.h"
 #include "platform/ctr/ctr_input.h"
 #include "platform/ctr/ctr_inventory_hold.h"
+#include "platform/ctr/ctr_inventory_tap.h"
+#include "platform/ctr/ctr_inventory_info.h"
 #endif
 namespace fallout {
 
@@ -270,7 +277,9 @@ static void inventoryRenderSummary();
 static int _inven_from_button(int keyCode, Object** outItem, Object*** outItemSlot, Object** outOwner);
 static void inventoryRenderItemDescription(char* string);
 static void inventoryExamineItem(Object* critter, Object* item);
-static void inventoryWindowOpenContextMenu(int eventCode, int inventoryWindowType);
+static bool inventoryWindowOpenContextMenu(int eventCode, int inventoryWindowType, bool persistent = false);
+static bool inventoryContextOrDrag(int keyCode, int inventoryWindowType);
+static int inventoryTouchEventCode(int keyCode, int inventoryWindowType);
 static InventoryMoveResult _move_inventory(Object* item, int slotIndex, Object* targetObj, bool isPlanting);
 static int _barter_compute_value(Object* dude, Object* npc);
 static int _barter_attempt_transaction(Object* dude, Object* offerTable, Object* npc, Object* barterTable);
@@ -615,6 +624,7 @@ void inventoryOpen()
         sharedFpsLimiter.mark();
 
         int keyCode = inputGetInput();
+        keyCode = inventoryTouchEventCode(keyCode, INVENTORY_WINDOW_TYPE_NORMAL);
 
         // SFALL: Close with 'I'.
         if (keyCode == KEY_ESCAPE || keyCode == KEY_UPPERCASE_I || keyCode == KEY_LOWERCASE_I) {
@@ -684,8 +694,7 @@ void inventoryOpen()
                 }
             } else if ((mouseGetEvent() & MOUSE_EVENT_LEFT_BUTTON_DOWN) != 0) {
                 if (keyCode >= 1000 && keyCode <= 1008) {
-                    if (gInventoryCursor == INVENTORY_WINDOW_CURSOR_ARROW) {
-                        inventoryWindowOpenContextMenu(keyCode, INVENTORY_WINDOW_TYPE_NORMAL);
+                    if (inventoryContextOrDrag(keyCode, INVENTORY_WINDOW_TYPE_NORMAL)) {
                     } else {
                         _inven_pickup(keyCode, _stack_offset[_curr_stack]);
                     }
@@ -740,9 +749,118 @@ void inventoryOpen()
     }
 }
 
+#ifdef __3DS__
+// Draw into a separate indexed panel, never the interactive inventory window.
+// Automatic inspection uses the prototype's text, not script execution; the
+// explicit LOOK action keeps the engine's original scripted behavior.
+static void inventoryTopInfo(Object* item)
+{
+    using namespace ctr_inventory_info;
+    auto* buf=pixels.data();
+    const int black=_colorTable[0],green=_colorTable[992];
+    const int metal=_colorTable[(12<<10)|(11<<5)|9],light=_colorTable[(24<<10)|(22<<5)|18];
+    const int ivory=_colorTable[(31<<10)|(27<<5)|10];
+    pixels.fill(metal);
+    FrmImage casing,original,pip;
+    casing.lock(buildFid(OBJ_TYPE_INTERFACE,220,0,0,0)); // Controls menu metal
+    original.lock(buildFid(OBJ_TYPE_INTERFACE,48,0,0,0)); // Inventory monitor
+    pip.lock(buildFid(OBJ_TYPE_INTERFACE,127,0,0,0)); // Pip-Boy CRT
+    // Crop a real game-art frame and keep its edge caps independent of the
+    // centre. All rectangles live in the existing read-only 384x240 atlas.
+    auto slice=[&](const FrmImage& art,int sx,int sy,int sw,int sh,int x,int y,int w,int h,
+        int sl,int sr,int st,int sb,int dl,int dr,int dt,int db){
+        if(!art.isLocked()||sx<0||sy<0||sw<=sl+sr||sh<=st+sb||
+            sx+sw>art.getWidth()||sy+sh>art.getHeight()||x<0||y<0||
+            x+w>Width||y+h>Height||w<=dl+dr||h<=dt+db)return false;
+        const auto* src=art.getData();const int pitch=art.getWidth();
+        for(int j=0;j<h;++j)for(int i=0;i<w;++i){
+            const int ax=sliceAxis(i,w,sw,dl,dr,sl,sr);
+            const int ay=sliceAxis(j,h,sh,dt,db,st,sb);
+            buf[(y+j)*Width+x+i]=src[(sy+ay)*pitch+sx+ax];
+        }
+        return true;
+    };
+    if(casing.isLocked()&&casing.getWidth()>24&&casing.getHeight()>24)
+        slice(casing,0,0,casing.getWidth(),casing.getHeight(),0,0,Width,Height,12,12,12,12,12,12,12,12);
+    auto fallback=[&](int x,int y,int w,int h){
+        bufferFill(buf+y*Width+x,w,h,Width,metal);
+        bufferDrawRect(buf,Width,x,y,x+w-1,y+h-1,light);
+        bufferFill(buf+(y+4)*Width+x+4,w-8,h-8,Width,black);
+        bufferDrawRect(buf,Width,x+2,y+2,x+w-3,y+h-3,metal);
+    };
+    auto inventoryFrame=[&](int x,int y,int w,int h,int dx,int dy){
+        if(!slice(original,278,15,190,234,x,y,w,h,19,28,29,18,dx,dx,dy,dy))
+            fallback(x,y,w,h);
+    };
+    // Match the approved mockup: full nameplate, item portrait, separate
+    // stat well and a large right-hand Pip-Boy display. No DONE control.
+    inventoryFrame(7,6,370,32,10,7);
+    inventoryFrame(7,43,134,91,10,9);
+    inventoryFrame(7,139,134,94,10,9);
+    if(!slice(pip,240,20,400,460,146,43,231,190,14,12,26,24,9,9,12,11))
+        inventoryFrame(146,43,231,190,10,12);
+    const int old=fontGetCurrent();fontSetCurrent(101);
+    const int fh=fontGetLineHeight();
+    // Scale the original font with a transparent mask. Text is reflowed at
+    // the larger size rather than magnifying the tiny bottom-screen crop.
+    auto text=[&](const std::string& str,int x,int y,int w,int scale,int ink){
+        constexpr int P=384,R=32;
+        unsigned char mask[P*R];
+        if(str.empty()||fh<=0||fh>R||x<0||y<0||x+w>Width)return;
+        const int sw=std::min(w*100/scale,P-1),dh=(fh*scale+99)/100;
+        if(sw<=0||y+dh>Height)return;
+        std::fill_n(mask,P*R,static_cast<unsigned char>(black));
+        fontDrawText(mask,str.c_str(),sw,P,ink);
+        const int dw=std::min(w,(std::min(sw,fontGetStringWidth(str.c_str()))*scale+99)/100);
+        for(int j=0;j<dh;++j)for(int i=0;i<dw;++i){
+            const auto c=mask[std::min(fh-1,j*100/scale)*P+std::min(sw-1,i*100/scale)];
+            if(c!=black)buf[(y+j)*Width+x+i]=c;
+        }
+    };
+    auto measure=[](const std::string& v){return fontGetStringWidth(v.c_str());};
+    std::string name="ITEM INFORMATION",desc="Tap an item to see its description here.\n\nDrag an item to equip or transfer it.";
+    if(item){
+        if(const char* n=objectGetName(item))name=n;
+        if(const char* d=objectGetDescription(item);d&&*d&&strcmp(d,"None")!=0)desc=d;else desc="No description available.";
+        artRender(itemGetInventoryFid(item),buf+54*Width+19,110,69,Width);
+        char line[64];int row=149;
+        auto stat=[&](const char* str){
+            text(str,19,row,110,100,green);row+=17;
+            if(row<217)bufferDrawLine(buf,Width,19,row-3,128,row-3,metal);
+        };
+        if(itemGetType(item)==ITEM_TYPE_WEAPON){
+            int lo=0,hi=0;if(weaponGetDamageMinMax(item,&lo,&hi)==0){snprintf(line,sizeof(line),"Damage: %d-%d",lo,hi);stat(line);}
+            const int cap=ammoGetCapacity(item);if(cap>0){snprintf(line,sizeof(line),"Ammo: %d/%d",ammoGetQuantity(item),cap);stat(line);}
+        }
+        snprintf(line,sizeof(line),"Weight: %d",itemGetWeight(item));stat(line);
+        snprintf(line,sizeof(line),"Value: %d",itemGetCost(item));stat(line);
+    }
+    int titleScale=160;
+    while(titleScale>100&&measure(name)*titleScale>34400)titleScale-=10;
+    const int titleHeight=(fh*titleScale+99)/100;
+    text(name,20,6+std::max(7,(32-titleHeight)/2),344,titleScale,ivory);
+    int scale=150,lineHeight=0;std::vector<std::string> lines;
+    for(;;){
+        lines=wrap(desc,205*100/scale,measure);
+        lineHeight=std::max(1,(fh*scale+99)/100+2);
+        if(lines.size()*lineHeight<=162||scale==100)break;
+        scale-=10;
+    }
+    const int count=162/lineHeight;
+    for(int i=0;i<count&&i<int(lines.size());++i){
+        if(i==count-1&&int(lines.size())>count){text("...",159,57+i*lineHeight,205,scale,green);break;}
+        text(lines[i],159,57+i*lineHeight,205,scale,green);
+    }
+    fontSetCurrent(old);ready=true;dirty=true;
+}
+#endif
+
 // 0x46EC90
 static bool _setup_inventory(int inventoryWindowType)
 {
+#ifdef __3DS__
+    if(inventoryWindowType!=INVENTORY_WINDOW_TYPE_USE_ITEM_ON)inventoryTopInfo(nullptr);
+#endif
     _dropped_explosive = 0;
     _curr_stack = 0;
     _stack_offset[0] = 0;
@@ -2202,6 +2320,9 @@ static int inventoryCommonInit()
 // 0x470B8C
 static void inventoryCommonFree()
 {
+#ifdef __3DS__
+    ctr_inventory_info::clear();
+#endif
     for (int index = 0; index < INVENTORY_WINDOW_CURSOR_COUNT; index++) {
         artUnlock(gInventoryCursorData[index].frmHandle);
     }
@@ -3762,8 +3883,133 @@ static void inventoryExamineItem(Object* critter, Object* item)
     fontSetCurrent(oldFont);
 }
 
+#ifdef __3DS__
+// The tap selection is a small modal overlay, never an item transfer. Original
+// pickup routines still own all drops, equipment, stealing and trade checks.
+static Rect inventoryTouchSlotRect(int code,int type)
+{
+    int x=INVENTORY_SCROLLER_X,y=INVENTORY_SCROLLER_Y,w=INVENTORY_SLOT_WIDTH,h=INVENTORY_SLOT_HEIGHT;
+    int index=code-1000;
+    if(type==INVENTORY_WINDOW_TYPE_NORMAL&&code>=1006&&code<=1008) {
+        x=code==1006?INVENTORY_RIGHT_HAND_SLOT_X:INVENTORY_LEFT_HAND_SLOT_X;
+        y=code==1008?INVENTORY_ARMOR_SLOT_Y:INVENTORY_LEFT_HAND_SLOT_Y;
+        w=INVENTORY_LARGE_SLOT_WIDTH;h=INVENTORY_LARGE_SLOT_HEIGHT;index=0;
+    } else if(type==INVENTORY_WINDOW_TYPE_LOOT) {
+        x=code>=2000?INVENTORY_LOOT_RIGHT_SCROLLER_X:INVENTORY_LOOT_LEFT_SCROLLER_X;
+        y=INVENTORY_LOOT_LEFT_SCROLLER_Y;index=code-(code>=2000?2000:1000);
+    } else if(type==INVENTORY_WINDOW_TYPE_TRADE) {
+        if(code>=2400){x=INVENTORY_TRADE_INNER_RIGHT_SCROLLER_X;y=INVENTORY_TRADE_INNER_SCROLLER_Y;index=code-2400;}
+        else if(code>=2300){x=INVENTORY_TRADE_INNER_LEFT_SCROLLER_X;y=INVENTORY_TRADE_INNER_SCROLLER_Y;index=code-2300;}
+        else if(code>=2000){x=INVENTORY_TRADE_RIGHT_SCROLLER_X;y=INVENTORY_TRADE_SCROLLER_Y;index=code-2000;}
+        else{x=INVENTORY_TRADE_LEFT_SCROLLER_X;y=INVENTORY_TRADE_SCROLLER_Y;index=code-1000;}
+    }
+    y+=index*INVENTORY_SLOT_HEIGHT;
+    return {x,y,x+w-1,y+h-1};
+}
+static bool touchInRect(const Rect& r,int x,int y) {return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;}
+// 5 native pixels of movement distinguishes drag from a stationary tap.
+static bool inventoryTouchDrag(int x,int y) {
+    return ctr_inventory_tap::drag(ctr_input.frame.touchX,ctr_input.frame.touchY,x,y);
+}
+static int inventoryWaitTouchGesture() {
+    const int x=ctr_input.frame.touchX,y=ctr_input.frame.touchY;
+    while(ctrInventoryStylusHeld()) {
+        sharedFpsLimiter.mark();
+        const int k=inputGetInput();
+        if(_game_user_wants_to_quit||k==KEY_ESCAPE||(ctr_input.frame.kHeld&KEY_B))return -1;
+        if(ctrInventoryStylusHeld()&&inventoryTouchDrag(x,y))return 1;
+        renderPresent();sharedFpsLimiter.throttle();
+    }
+    return 0;
+}
+// Returns action index, -1 for dismiss, -2 for a drag from the selected item.
+static int inventoryPersistentActions(int code,int type,const int* items,int count) {
+    const auto& desc=gInventoryWindowDescriptions[type];
+    const int pitch=desc.width,height=desc.height;
+    Rect slot=inventoryTouchSlotRect(code,type);
+    if(slot.left<0||slot.top<0||slot.right>=pitch||slot.bottom>=height||count<1||count>4)return -1;
+    FrmImage icons[4];
+    int iconW=0,iconH=0;
+    for(int i=0;i<count;++i) {
+        if(!icons[i].lock(gameMouseActionIconFid(items[i],false)))return -1;
+        iconW=std::max(iconW,icons[i].getWidth());iconH=std::max(iconH,icons[i].getHeight());
+    }
+    const auto layout=ctr_inventory_tap::popup({slot.left,slot.top,slot.right-slot.left+1,slot.bottom-slot.top+1},pitch,height,iconW,iconH,count);
+    const int w=layout.w,h=layout.h,left=layout.x,top=layout.y,rowH=std::max(32,iconH+6);
+    if(!w||!h)return -1;
+    Rect pop{left,top,left+w-1,top+h-1};
+    unsigned char* buf=windowGetBuffer(gInventoryWindow);
+    if(!buf)return -1;
+    const int sw=slot.right-slot.left+1,sh=slot.bottom-slot.top+1;
+    std::vector<unsigned char> oldSlot(sw*sh),oldPopup(w*h);
+    blitBufferToBuffer(buf+slot.top*pitch+slot.left,sw,sh,pitch,oldSlot.data(),sw);
+    blitBufferToBuffer(buf+top*pitch+left,w,h,pitch,oldPopup.data(),w);
+    const int green=_colorTable[992];
+    bufferDrawRect(buf,pitch,slot.left,slot.top,slot.right,slot.bottom,green);
+    bufferFill(buf+top*pitch+left,w,h,pitch,_colorTable[0]);
+    bufferDrawRect(buf,pitch,pop.left,pop.top,pop.right,pop.bottom,green);
+    for(int i=0;i<count;++i) {
+        const int ix=left+(w-icons[i].getWidth())/2,iy=top+1+i*rowH+(rowH-icons[i].getHeight())/2;
+        blitBufferToBufferTrans(icons[i].getData(),icons[i].getWidth(),icons[i].getHeight(),icons[i].getWidth(),buf+iy*pitch+ix,pitch);
+    }
+    windowRefreshRect(gInventoryWindow,&slot);windowRefreshRect(gInventoryWindow,&pop);
+    int result=-1;
+    ctr_inventory_tap::Selection selection;
+    for(;;) {
+        sharedFpsLimiter.mark();
+        const int k=inputGetInput();
+        if(_game_user_wants_to_quit||k==KEY_ESCAPE||(ctr_input.frame.kHeld&KEY_B))break;
+        int x,y;mouseGetPositionInWindow(gInventoryWindow,&x,&y);
+        const int event=mouseGetEvent();
+        const bool held=ctrInventoryStylusHeld();
+        const int hit=ctr_inventory_tap::hit(layout,x,y,rowH,count);
+        result=selection.update(ctrInventoryStylusPressed(),held,hit,touchInRect(slot,x,y),ctr_input.frame.touchX,ctr_input.frame.touchY);
+        if(result!=-3)break;
+        if(event&MOUSE_EVENT_RIGHT_BUTTON_DOWN)break;
+        renderPresent();sharedFpsLimiter.throttle();
+    }
+    blitBufferToBuffer(oldPopup.data(),w,h,w,buf+top*pitch+left,pitch);
+    blitBufferToBuffer(oldSlot.data(),sw,sh,sw,buf+slot.top*pitch+slot.left,pitch);
+    windowRefreshRect(gInventoryWindow,&pop);windowRefreshRect(gInventoryWindow,&slot);
+    return result;
+}
+#endif
+// The classic button manager requires prior hover; a direct stylus tap can
+// arrive on a new slot in one frame. Resolve that slot without hover delay.
+static int inventoryTouchEventCode(int keyCode,int type) {
+#ifdef __3DS__
+    if(ctrInventoryStylusPressed()) {
+        int x,y;mouseGetPositionInWindow(gInventoryWindow,&x,&y);
+        const int bases[]={1000,2000,2300,2400};
+        const int columns=type==INVENTORY_WINDOW_TYPE_TRADE?4:type==INVENTORY_WINDOW_TYPE_LOOT?2:1;
+        for(int col=0;col<columns;++col)for(int i=0;i<gInventorySlotsCount;++i) {
+            const int code=bases[col]+i;
+            if(touchInRect(inventoryTouchSlotRect(code,type),x,y))return code;
+        }
+        if(type==INVENTORY_WINDOW_TYPE_NORMAL)for(int code=1006;code<=1008;++code)
+            if(touchInRect(inventoryTouchSlotRect(code,type),x,y))return code;
+    }
+#endif
+    return keyCode;
+}
+static bool inventoryContextOrDrag(int code,int type) {
+#ifdef __3DS__
+    if(ctrInventoryStylusHeld()) {
+        Object* item=nullptr;
+        if(_inven_from_button(code,&item,nullptr,nullptr)==0||!item)return true;
+        inventoryTopInfo(item);
+        const int gesture=inventoryWaitTouchGesture();
+        if(gesture<0)return true;
+        if(gesture>0){inventorySetCursor(INVENTORY_WINDOW_CURSOR_HAND);return false;}
+        return inventoryWindowOpenContextMenu(code,type,true);
+    }
+#endif
+    if(gInventoryCursor!=INVENTORY_WINDOW_CURSOR_ARROW)return false;
+    return inventoryWindowOpenContextMenu(code,type);
+}
+
 // 0x47304C
-static void inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType)
+static bool inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType, bool persistent)
 {
     Object* item;
     Object** itemSlot;
@@ -3771,12 +4017,16 @@ static void inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType)
 
     int quantity = _inven_from_button(keyCode, &item, &itemSlot, &owner);
     if (quantity == 0) {
-        return;
+        return true;
     }
 
     int itemType = itemGetType(item);
+#ifdef __3DS__
+    if(!persistent&&inventoryWindowType!=INVENTORY_WINDOW_TYPE_USE_ITEM_ON)inventoryTopInfo(item);
+#endif
 
     int mouseState;
+    if (!persistent) {
     do {
         sharedFpsLimiter.mark();
 
@@ -3794,14 +4044,15 @@ static void inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType)
                 inventoryExamineItem(_stack[0], item);
             }
             windowRefresh(gInventoryWindow);
-            return;
+            return true;
         }
 
         renderPresent();
         sharedFpsLimiter.throttle();
     } while ((mouseState & MOUSE_EVENT_LEFT_BUTTON_DOWN_REPEAT) != MOUSE_EVENT_LEFT_BUTTON_DOWN_REPEAT);
+    }
 
-    inventorySetCursor(INVENTORY_WINDOW_CURSOR_BLANK);
+    if(!persistent) inventorySetCursor(INVENTORY_WINDOW_CURSOR_BLANK);
 
     unsigned char* windowBuffer = windowGetBuffer(gInventoryWindow);
 
@@ -3857,6 +4108,15 @@ static void inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType)
         }
     }
 
+    int menuItemIndex=0;
+#ifdef __3DS__
+    if(persistent) {
+        menuItemIndex=inventoryPersistentActions(keyCode,inventoryWindowType,actionMenuItems,actionMenuItemsLength);
+        if(menuItemIndex==-2){inventorySetCursor(INVENTORY_WINDOW_CURSOR_HAND);return false;}
+        if(menuItemIndex<0)return true;
+    } else
+#endif
+    {
     const InventoryWindowDescription* windowDescription = &(gInventoryWindowDescriptions[inventoryWindowType]);
 
     Rect windowRect;
@@ -3900,7 +4160,7 @@ static void inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType)
         BUTTON_FLAG_TRANSPARENT);
     windowRefreshRect(gInventoryWindow, &rect);
 
-    int menuItemIndex = 0;
+    menuItemIndex = 0;
     int previousMouseY = y;
     while ((mouseGetEvent() & MOUSE_EVENT_LEFT_BUTTON_UP) == 0) {
         sharedFpsLimiter.mark();
@@ -3956,6 +4216,7 @@ static void inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType)
     }
 
     _mouse_set_position(x, y);
+    }
 
     _display_inventory(_stack_offset[_curr_stack], -1, inventoryWindowType);
 
@@ -4105,6 +4366,7 @@ static void inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType)
     }
 
     _adjust_fid();
+    return true;
 }
 
 // 0x473904
@@ -4313,6 +4575,7 @@ int inventoryOpenLooting(Object* looter, Object* target)
         }
 
         int keyCode = inputGetInput();
+        keyCode = inventoryTouchEventCode(keyCode, INVENTORY_WINDOW_TYPE_LOOT);
 
         if (keyCode == KEY_CTRL_Q || keyCode == KEY_CTRL_X || keyCode == KEY_F10) {
             showQuitConfirmationDialog();
@@ -4406,8 +4669,7 @@ int inventoryOpenLooting(Object* looter, Object* target)
                 }
             } else if ((mouseGetEvent() & MOUSE_EVENT_LEFT_BUTTON_DOWN) != 0) {
                 if (keyCode >= 1000 && keyCode <= 1000 + gInventorySlotsCount) {
-                    if (gInventoryCursor == INVENTORY_WINDOW_CURSOR_ARROW) {
-                        inventoryWindowOpenContextMenu(keyCode, INVENTORY_WINDOW_TYPE_LOOT);
+                    if (inventoryContextOrDrag(keyCode, INVENTORY_WINDOW_TYPE_LOOT)) {
                     } else {
                         int slotIndex = keyCode - 1000;
                         if (slotIndex + _stack_offset[_curr_stack] < _pud->length) {
@@ -4430,8 +4692,7 @@ int inventoryOpenLooting(Object* looter, Object* target)
                         keyCode = -1;
                     }
                 } else if (keyCode >= 2000 && keyCode <= 2000 + gInventorySlotsCount) {
-                    if (gInventoryCursor == INVENTORY_WINDOW_CURSOR_ARROW) {
-                        inventoryWindowOpenContextMenu(keyCode, INVENTORY_WINDOW_TYPE_LOOT);
+                    if (inventoryContextOrDrag(keyCode, INVENTORY_WINDOW_TYPE_LOOT)) {
                     } else {
                         int slotIndex = keyCode - 2000;
                         if (slotIndex + _target_stack_offset[_target_curr_stack] < _target_pud->length) {
@@ -4699,6 +4960,9 @@ static InventoryMoveResult _move_inventory(Object* item, int slotIndex, Object* 
 
                 if (result != INVENTORY_MOVE_RESULT_CAUGHT_STEALING) {
                     if (itemMove(targetObj, _inven_dude, item, quantityToMove) == 0) {
+#ifdef __3DS__
+                        if(_gIsSteal&&_inven_dude==gDude&&!objectIsPartyMember(targetObj))ctr_ach::event(ctr_ach::Steals);
+#endif
                         if ((item->flags & OBJECT_IN_RIGHT_HAND) != 0) {
                             targetObj->fid = buildFid(FID_TYPE(targetObj->fid), targetObj->fid & 0xFFF, FID_ANIM_TYPE(targetObj->fid), 0, targetObj->rotation + 1);
                         }
@@ -5167,6 +5431,7 @@ void inventoryOpenTrade(int win, Object* barterer, Object* playerTable, Object* 
         }
 
         keyCode = inputGetInput();
+        keyCode = inventoryTouchEventCode(keyCode, INVENTORY_WINDOW_TYPE_TRADE);
         if (keyCode == KEY_CTRL_Q || keyCode == KEY_CTRL_X || keyCode == KEY_F10) {
             showQuitConfirmationDialog();
         }
@@ -5252,8 +5517,7 @@ void inventoryOpenTrade(int win, Object* barterer, Object* playerTable, Object* 
                 }
             } else if ((mouseGetEvent() & MOUSE_EVENT_LEFT_BUTTON_DOWN) != 0) {
                 if (keyCode >= 1000 && keyCode <= 1000 + gInventorySlotsCount) {
-                    if (gInventoryCursor == INVENTORY_WINDOW_CURSOR_ARROW) {
-                        inventoryWindowOpenContextMenu(keyCode, INVENTORY_WINDOW_TYPE_TRADE);
+                    if (inventoryContextOrDrag(keyCode, INVENTORY_WINDOW_TYPE_TRADE)) {
                         inventoryWindowRenderInnerInventories(win, playerTable, nullptr, -1);
                     } else {
                         int slotIndex = keyCode - 1000;
@@ -5269,8 +5533,7 @@ void inventoryOpenTrade(int win, Object* barterer, Object* playerTable, Object* 
 
                     keyCode = -1;
                 } else if (keyCode >= 2000 && keyCode <= 2000 + gInventorySlotsCount) {
-                    if (gInventoryCursor == INVENTORY_WINDOW_CURSOR_ARROW) {
-                        inventoryWindowOpenContextMenu(keyCode, INVENTORY_WINDOW_TYPE_TRADE);
+                    if (inventoryContextOrDrag(keyCode, INVENTORY_WINDOW_TYPE_TRADE)) {
                         inventoryWindowRenderInnerInventories(win, nullptr, bartererTable, -1);
                     } else {
                         int slotIndex = keyCode - 2000;
@@ -5286,8 +5549,7 @@ void inventoryOpenTrade(int win, Object* barterer, Object* playerTable, Object* 
 
                     keyCode = -1;
                 } else if (keyCode >= 2300 && keyCode <= 2300 + gInventorySlotsCount) {
-                    if (gInventoryCursor == INVENTORY_WINDOW_CURSOR_ARROW) {
-                        inventoryWindowOpenContextMenu(keyCode, INVENTORY_WINDOW_TYPE_TRADE);
+                    if (inventoryContextOrDrag(keyCode, INVENTORY_WINDOW_TYPE_TRADE)) {
                         inventoryWindowRenderInnerInventories(win, playerTable, nullptr, -1);
                     } else {
                         int slotIndex = keyCode - 2300;
@@ -5302,8 +5564,7 @@ void inventoryOpenTrade(int win, Object* barterer, Object* playerTable, Object* 
 
                     keyCode = -1;
                 } else if (keyCode >= 2400 && keyCode <= 2400 + gInventorySlotsCount) {
-                    if (gInventoryCursor == INVENTORY_WINDOW_CURSOR_ARROW) {
-                        inventoryWindowOpenContextMenu(keyCode, INVENTORY_WINDOW_TYPE_TRADE);
+                    if (inventoryContextOrDrag(keyCode, INVENTORY_WINDOW_TYPE_TRADE)) {
                         inventoryWindowRenderInnerInventories(win, nullptr, bartererTable, -1);
                     } else {
                         int slotIndex = keyCode - 2400;

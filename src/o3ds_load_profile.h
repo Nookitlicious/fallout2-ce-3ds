@@ -23,6 +23,13 @@ public:
 #endif
     }
     ~O3dsLoadProfile() { finish("incomplete"); }
+    bool enabled() const {
+#ifdef __3DS__
+        return enabled_;
+#else
+        return false;
+#endif
+    }
     void mark(const char* stage) {
 #ifdef __3DS__
         if (!enabled_ || count_ >= 40) return;

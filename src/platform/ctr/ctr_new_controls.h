@@ -59,9 +59,9 @@ inline int axisDirection(bool negative, bool positive)
     return static_cast<int>(positive) - static_cast<int>(negative);
 }
 
-inline PanAxis panAxis(int offset, int maxOffset, int direction)
+inline PanAxis panAxis(int offset, int maxOffset, int direction,int step=20)
 {
-    const int next = std::clamp(offset + 20 * direction, 0, std::max(0, maxOffset));
+    const int next = std::clamp(offset + step * direction, 0, std::max(0, maxOffset));
     return {next, next - offset, next == offset ? direction : 0};
 }
 

@@ -8,6 +8,11 @@
 namespace fallout {
 ctr_rectMap_t ctr_rectMap{};
 ctr_input_t ctr_input{};
+bool alternativePreset = false;
+bool ctrAlternativeControls() { return alternativePreset; }
+bool ctrTouchPlay() { return false; }
+ctr_advanced::Values advancedForTest{};
+ctr_advanced::Values ctrAdvancedControls() { return advancedForTest; }
 void ctr_input_center_mouse() {}
 }
 using namespace fallout;

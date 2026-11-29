@@ -23,12 +23,13 @@
 #ifdef __3DS__
 #include "platform/ctr/ctr_rectmap.h"
 #include "platform/ctr/ctr_controls_help.h"
+#include "platform/ctr/ctr_achievements_menu.h"
 #endif
 
 namespace fallout {
 
 #ifdef __3DS__
-#define OPTIONS_WINDOW_BUTTONS_COUNT (14)
+#define OPTIONS_WINDOW_BUTTONS_COUNT (16)
 #else
 #define OPTIONS_WINDOW_BUTTONS_COUNT (10)
 #endif
@@ -148,6 +149,9 @@ int showOptions()
                 doPreferences(false);
                 break;
 #ifdef __3DS__
+            case 507:
+                ctr_ach::showMenu();
+                break;
             case 506:
                 ctrControlSettingsMenu();
                 break;
@@ -242,7 +246,10 @@ static int optionsWindowInit()
     int optionsWindowY = (screenGetHeight() - _optionsFrmImages[OPTIONS_WINDOW_FRM_BACKGROUND].getHeight()) / 2 - 60;
     int optionsHeight = _optionsFrmImages[0].getHeight();
 #ifdef __3DS__
-    optionsHeight += 2 * (_optionsFrmImages[OPTIONS_WINDOW_FRM_BUTTON_ON].getHeight() + 3);
+    optionsHeight += 3 * (_optionsFrmImages[OPTIONS_WINDOW_FRM_BUTTON_ON].getHeight() + 3);
+#endif
+#ifdef __3DS__
+    optionsWindowY = std::max(0, std::min(optionsWindowY,screenGetHeight()-optionsHeight));
 #endif
     gOptionsWindow = windowCreate(optionsWindowX,
         optionsWindowY,
@@ -309,8 +316,9 @@ static int optionsWindowInit()
 #ifdef __3DS__
         if (index == 6) msg = "CONTROLS";
         else if (index == 8) msg = "HELP";
-        else if (index == 10) msg = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, 3);
-        else if (index == 12) msg = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, 4);
+        else if (index == 10) msg = "ACHIEVEMENTS";
+        else if (index == 12) msg = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, 3);
+        else if (index == 14) msg = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, 4);
         else
 #endif
             msg = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, index / 2);
@@ -338,7 +346,7 @@ static int optionsWindowInit()
             -1,
             -1,
 #ifdef __3DS__
-            index == 6 ? 506 : index == 8 ? 505 : index == 10 ? 503 : index == 12 ? 504 : index / 2 + 500,
+            index == 6 ? 506 : index == 8 ? 505 : index == 10 ? 507 : index == 12 ? 503 : index == 14 ? 504 : index / 2 + 500,
 #else
             index / 2 + 500,
 #endif

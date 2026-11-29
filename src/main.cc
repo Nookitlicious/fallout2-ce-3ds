@@ -46,6 +46,7 @@
 #include "platform/ctr/ctr_rectmap.h"
 #include "platform/ctr/ctr_mod_profiles.h"
 #include "platform/ctr/ctr_input.h"
+#include "platform/ctr/ctr_achievements.h"
 #endif
 
 namespace fallout {
@@ -407,6 +408,9 @@ static void mainLoop()
         scriptsHandleRequests();
 
         mapHandleTransition();
+#ifdef __3DS__
+        if (_game_user_wants_to_quit == 0) ctr_ach::scan();
+#endif
 
         if (_main_game_paused != 0) {
             _main_game_paused = 0;
@@ -427,6 +431,9 @@ static void mainLoop()
     }
 
     scriptsDisable();
+#ifdef __3DS__
+    ctr_ach::flush();
+#endif
 
     if (cursorWasHidden) {
         mouseHideCursor();

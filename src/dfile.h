@@ -60,10 +60,20 @@ typedef struct DFile {
     // This value is NULL if entry is not compressed.
     z_streamp decompressionStream;
 
-    // The decompression buffer of size [DFILE_DECOMPRESSION_BUFFER_SIZE].
+    // Compressed input buffer, sized by decompressionBufferCapacity.
     //
     // This value is NULL if entry is not compressed.
     unsigned char* decompressionBuffer;
+    size_t decompressionBufferCapacity;
+
+    // Optional decompressed read-ahead for short reads. Logical position
+    // advances only when the caller consumes bytes, not during prefetch.
+    unsigned char* outputBuffer;
+    size_t outputCapacity;
+    size_t outputBegin;
+    size_t outputEnd;
+    bool outputAttempted;
+    bool outputFinished;
 
     // The last ungot character.
     //

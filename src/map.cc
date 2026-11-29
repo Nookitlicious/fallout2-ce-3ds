@@ -33,6 +33,7 @@
 #include "memory.h"
 #include "object.h"
 #include "o3ds_load_profile.h"
+#include "o3ds_alpha3_options.h"
 #include "o3ds_v9_options.h"
 #include "palette.h"
 #include "party_member.h"
@@ -1037,7 +1038,7 @@ err:
         _obj_preload_art_cache(gMapHeader.flags);
     }
 
-    profile.mark("art_preload_or_error");
+    profile.mark(o3dsAlpha3LazyArt() ? "art_lazy_or_error" : "art_preload_or_error");
     _partyMemberRecoverLoad();
     interfaceBarShow();
     _proto_dude_update_gender();

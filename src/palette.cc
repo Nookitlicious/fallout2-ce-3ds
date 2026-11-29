@@ -1,4 +1,5 @@
 #include "palette.h"
+#include "o3ds_alpha6_options.h"
 
 #include <string.h>
 
@@ -37,7 +38,10 @@ void paletteInit()
         colorPaletteSetTransitionCallback(soundContinueAll);
     }
 
-    colorPaletteFadeBetween(gPalette, gPalette, 60);
+    // The calibration draws an unchanged palette, not a visible fade.
+    // 12 samples plus the final frame are sufficient for the handheld.
+    const int calibrationSteps = o3dsAlpha6FastLoad() ? 12 : 60;
+    colorPaletteFadeBetween(gPalette, gPalette, calibrationSteps);
 
     colorPaletteSetTransitionCallback(nullptr);
 
@@ -46,7 +50,15 @@ void paletteInit()
     unsigned int actualFadeDuration = getTicksSince(tick);
 
     // Calculate fade steps needed to perform fading in about 700 ms.
-    gPaletteFadeSteps = 60 * 700 / actualFadeDuration;
+    if (o3dsAlpha6FastLoad()) {
+        // colorPaletteFadeBetween presents steps + 1 frames. Account for
+        // that final frame and guard against zero/very short timer samples.
+        const unsigned int duration = actualFadeDuration == 0 ? 1 : actualFadeDuration;
+        const unsigned int frames = (calibrationSteps + 1) * 700 / duration;
+        gPaletteFadeSteps = frames > 61 ? 60 : frames > 1 ? frames - 1 : 1;
+    } else {
+        gPaletteFadeSteps = 60 * 700 / actualFadeDuration;
+    }
 
     debugPrint("\nFade time is %u\nFade steps are %d\n", actualFadeDuration, gPaletteFadeSteps);
 }

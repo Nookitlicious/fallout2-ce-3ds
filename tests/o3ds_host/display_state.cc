@@ -6,6 +6,11 @@
 namespace fallout {
 ctr_rectMap_t ctr_rectMap{};
 ctr_input_t ctr_input{};
+bool alternativePreset = false;
+bool ctrAlternativeControls() { return alternativePreset; }
+bool ctrTouchPlay() { return false; }
+ctr_advanced::Values advancedForTest{};
+ctr_advanced::Values ctrAdvancedControls() { return advancedForTest; }
 void ctr_input_center_mouse() {}
 }
 using namespace fallout;
@@ -42,6 +47,32 @@ int main() {
         setActiveRectMap(previous);
         assert(ctr_rectMap.active == map);
     }
+    alternativePreset = true;
+    ctr_input.mode = DISPLAY_MODE_FULL_BOT;
+    setActiveRectMap(DISPLAY_GUI);
+    assert(ctr_rectMap.active == DISPLAY_FIELD && ctr_rectMap.main == DISPLAY_FIELD);
+    assert(ctr_input.mode == DISPLAY_MODE_ADAPT);
+    auto* field = rectMaps[DISPLAY_FIELD][0];
+    assert(field->dst_x >= 0 && field->dst_x + field->dst_w <= 320.01f);
+    assert(field->dst_y >= 0 && field->dst_y + field->dst_h <= 240.01f);
+    setActiveRectMap(DISPLAY_INVENTORY);
+    assert(ctr_rectMap.active == DISPLAY_INVENTORY);
+    restoreGameplayRectMap(DISPLAY_GUI);
+    assert(ctr_rectMap.active == DISPLAY_FIELD);
+    alternativePreset = false;
+    setActiveRectMap(DISPLAY_GUI);
+    assert(ctr_rectMap.active == DISPLAY_GUI);
+    // Follow reserves a crop margin at widest zoom without changing the saved zoom.
+    setRectMapScaled(true,0.f);
+    const float zoom=getRectMapScaleFactor();
+    const auto wide=*rectMaps[DISPLAY_FIELD][0];
+    advancedForTest.follow=true;
+    setRectMapScaled(true,-1.f);
+    assert(rectMaps[DISPLAY_FIELD][0]->src_w<=600 && rectMaps[DISPLAY_FIELD][0]->src_h<=348);
+    assert(getRectMapScaleFactor()==zoom);
+    advancedForTest.follow=false;
+    setRectMapScaled(true,-1.f);
+    assert(rectMaps[DISPLAY_FIELD][0]->src_w==wide.src_w && rectMaps[DISPLAY_FIELD][0]->src_h==wide.src_h);
     ctr_rectmap_exit();
     puts("Display state regressions passed");
 }

@@ -4,13 +4,14 @@
 #include <algorithm>
 
 namespace fallout::ctr_cursor_speed {
-inline constexpr int minimum=50, normal=100, maximum=150, increment=10;
+inline constexpr int minimum=50, maximum=250, normal=(minimum+maximum)/2, increment=10;
 inline constexpr int normalize(int percent) {
     return minimum+((std::clamp(percent,minimum,maximum)-minimum+increment/2)/increment)*increment;
 }
 // Scale only an existing nonzero cursor step, after its original dead zone.
 inline constexpr int scale(int step,int percent) {
-    if(step==0 || percent==normal) return step;
+    // 100% is the original 1x speed, independent of the UI default.
+    if(step==0 || percent==100) return step;
     const int magnitude=step<0?-step:step;
     const int result=std::max(1,(magnitude*normalize(percent)+50)/100);
     return step<0?-result:result;

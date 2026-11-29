@@ -58,6 +58,11 @@ int _combat_explode_scenery(Object* a1, Object* a2);
 void _combat_delete_critter(Object* obj);
 void _combatKillCritterOutsideCombat(Object* critter_obj, char* msg);
 
+#ifdef __3DS__
+bool ctrCombatPlayerTurn();
+bool ctrCombatVisibleEnemy(Object* target);
+Object* ctrCombatCycleTarget(Object* current,int direction);
+#endif
 int combatGetTargetHighlight();
 int criticalsGetValue(int killType, int hitLocation, int effect, int dataMember);
 void criticalsSetValue(int killType, int hitLocation, int effect, int dataMember, int value);

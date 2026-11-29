@@ -1,4 +1,6 @@
 #include "art.h"
+#include "o3ds_alpha5_options.h"
+#include "o3ds_alpha6_options.h"
 #ifdef __3DS__
 #include "platform/ctr/ctr_mod_profiles.h"
 #endif
@@ -41,6 +43,7 @@ static int artCacheReadDataImpl(int a1, int* a2, unsigned char* data);
 static void artCacheFreeImpl(void* ptr);
 static int artReadFrameData(unsigned char* data, size_t capacity, File* stream, int count, size_t* used);
 static int artReadHeader(Art* art, File* stream);
+static int artReadPayload(unsigned char* data, int capacity, File* stream);
 static int artGetDataSize(Art* art);
 static int paddingForSize(int size);
 
@@ -499,6 +502,29 @@ int art_list_str(int fid, char* name)
     return -1;
 }
 
+// A cache miss asks for the FRM size, then immediately reads its data.
+// Keep that exact open stream and parsed header for this one cache operation.
+// Scoped ownership handles allocation failure and nested progress callbacks.
+struct ArtReadScope;
+static ArtReadScope* activeArtRead = nullptr;
+struct ArtReadScope {
+    explicit ArtReadScope(int key) : fid(key), previous(activeArtRead) { activeArtRead = this; }
+    ~ArtReadScope() { activeArtRead = previous; if (stream) fileClose(stream); }
+    int fid;
+    ArtReadScope* previous;
+    File* stream = nullptr;
+    Art header{};
+    bool localized = false;
+};
+static void artCacheLock(int fid, Art** art, CacheEntry** handle) {
+    if (o3dsAlpha5FastLoad()) {
+        ArtReadScope scope(fid);
+        cacheLock(&gArtCache, fid, (void**)art, handle);
+    } else {
+        cacheLock(&gArtCache, fid, (void**)art, handle);
+    }
+}
+
 // 0x419160
 Art* artLock(int fid, CacheEntry** handlePtr)
 {
@@ -507,7 +533,7 @@ Art* artLock(int fid, CacheEntry** handlePtr)
     }
 
     Art* art = nullptr;
-    cacheLock(&gArtCache, fid, (void**)&art, handlePtr);
+    artCacheLock(fid, &art, handlePtr);
     return art;
 }
 
@@ -519,7 +545,7 @@ unsigned char* artLockFrameData(int fid, int frame, int direction, CacheEntry** 
 
     art = nullptr;
     if (handlePtr) {
-        cacheLock(&gArtCache, fid, (void**)&art, handlePtr);
+        artCacheLock(fid, &art, handlePtr);
     }
 
     if (art != nullptr) {
@@ -539,7 +565,7 @@ unsigned char* artLockFrameDataReturningSize(int fid, CacheEntry** handlePtr, in
     *handlePtr = nullptr;
 
     Art* art = nullptr;
-    cacheLock(&gArtCache, fid, (void**)&art, handlePtr);
+    artCacheLock(fid, &art, handlePtr);
 
     if (art == nullptr) {
         return nullptr;
@@ -984,7 +1010,7 @@ static int artCacheGetFileSizeImpl(int fid, int* sizePtr)
 
     char* artFilePath = artBuildFilePath(fid);
     if (artFilePath != nullptr) {
-        bool loaded = false;
+        bool localized = false;
         File* stream = nullptr;
 
         if (gArtLanguageInitialized) {
@@ -997,6 +1023,7 @@ static int artCacheGetFileSizeImpl(int fid, int* sizePtr)
             snprintf(localizedPath, sizeof(localizedPath), "art\\%s\\%s", gArtLanguage, pch);
 
             stream = fileOpen(localizedPath, "rb");
+            localized = stream != nullptr;
         }
 
         if (stream == nullptr) {
@@ -1004,12 +1031,20 @@ static int artCacheGetFileSizeImpl(int fid, int* sizePtr)
         }
 
         if (stream != nullptr) {
-            Art art;
+            Art art{};
             if (artReadHeader(&art, stream) == 0) {
                 *sizePtr = artGetDataSize(&art);
-                if (*sizePtr > 0) result = 0;
+                if (*sizePtr > 0) {
+                    result = 0;
+                    if (activeArtRead && activeArtRead->fid == fid && !activeArtRead->stream) {
+                        activeArtRead->stream = stream;
+                        activeArtRead->header = art;
+                        activeArtRead->localized = localized;
+                        stream = nullptr;
+                    }
+                }
             }
-            fileClose(stream);
+            if (stream) fileClose(stream);
         }
     }
 
@@ -1019,6 +1054,30 @@ static int artCacheGetFileSizeImpl(int fid, int* sizePtr)
 // 0x419B78
 static int artCacheReadDataImpl(int fid, int* sizePtr, unsigned char* data)
 {
+    if (activeArtRead && activeArtRead->fid == fid && activeArtRead->stream) {
+        ArtReadScope* scope = activeArtRead;
+        File* stream = scope->stream;
+        scope->stream = nullptr;
+        const bool localized = scope->localized;
+        int rc = -3;
+        if (data && *sizePtr >= static_cast<int>(sizeof(Art))) {
+            *reinterpret_cast<Art*>(data) = scope->header;
+            rc = artReadPayload(data, *sizePtr, stream);
+        }
+        fileClose(stream);
+        if (rc == 0) {
+            *sizePtr = artGetDataSize(reinterpret_cast<Art*>(data));
+            return 0;
+        }
+        // Match the old localized-to-base fallback if frame data is invalid.
+        if (!localized) return -1;
+        char* path = artBuildFilePath(fid);
+        if (path && artRead(path, data, *sizePtr) == 0) {
+            *sizePtr = artGetDataSize(reinterpret_cast<Art*>(data));
+            return 0;
+        }
+        return -1;
+    }
     int result = -1;
 
     char* artFileName = artBuildFilePath(fid);
@@ -1200,6 +1259,70 @@ int artRead(const char* path, unsigned char* data, int capacity)
         fileClose(stream);
         return -3;
     }
+    int rc = artReadPayload(data, capacity, stream);
+    fileClose(stream);
+    return rc;
+}
+
+// Read small/medium FRMs sequentially, then decode their frames from memory.
+// This avoids many tiny inflate/read calls and backwards seeks on DAT streams.
+// A fixed upper bound keeps transient memory use predictable on Old 3DS.
+static int artDecodeBufferedPayload(unsigned char* data, int capacity, const unsigned char* raw, size_t rawSize)
+{
+    Art* art = reinterpret_cast<Art*>(data);
+    size_t cursor = sizeof(Art) + paddingForSize(sizeof(Art));
+    for (int index = 0; index < ROTATION_COUNT; ++index) {
+        int previous = 0;
+        while (previous < index && art->dataOffsets[previous] != art->dataOffsets[index]) ++previous;
+        if (previous < index) {
+            art->padding[index] = art->padding[previous];
+            continue;
+        }
+        size_t src = static_cast<size_t>(art->dataOffsets[index]);
+        if (src >= rawSize || cursor > static_cast<size_t>(capacity)) return -5;
+        art->padding[index] = static_cast<int>(cursor - sizeof(Art)) - art->dataOffsets[index];
+        for (int frameIndex = 0; frameIndex < art->frameCount; ++frameIndex) {
+            if (src > rawSize || rawSize - src < 12) return -5;
+            const unsigned char* h = raw + src;
+            ArtFrame frame{};
+            frame.width = artDiskInt16(h);
+            frame.height = artDiskInt16(h + 2);
+            frame.size = artDiskInt32(h + 4);
+            frame.x = artDiskInt16(h + 8);
+            frame.y = artDiskInt16(h + 10);
+            src += 12;
+            if (frame.width <= 0 || frame.height <= 0 || frame.size <= 0 || frame.size != int(frame.width) * frame.height) return -5;
+            size_t pixels = static_cast<size_t>(frame.size);
+            size_t bytes = sizeof(ArtFrame) + pixels + paddingForSize(frame.size);
+            if (pixels > rawSize - src || bytes > static_cast<size_t>(capacity) - cursor) return -5;
+            memcpy(data + cursor, &frame, sizeof(frame));
+            memcpy(data + cursor + sizeof(frame), raw + src, pixels);
+            src += pixels;
+            cursor += bytes;
+        }
+    }
+    return 0;
+}
+
+static int artReadPayload(unsigned char* data, int capacity, File* stream)
+{
+    Art* art = reinterpret_cast<Art*>(data);
+    if (capacity < static_cast<int>(sizeof(Art)) || artGetDataSize(art) <= 0 || artGetDataSize(art) > capacity) return -3;
+    bool multipleFrames = art->frameCount > 1;
+    for (int i = 1; i < ROTATION_COUNT; ++i) multipleFrames |= art->dataOffsets[i] != art->dataOffsets[0];
+    if (o3dsAlpha6FastLoad() && multipleFrames && art->dataSize > 0 && art->dataSize <= 256 * 1024 && fileTell(stream) == 62) {
+        size_t size = static_cast<size_t>(art->dataSize);
+        auto* raw = static_cast<unsigned char*>(internal_malloc(size));
+        if (raw != nullptr) {
+            int rc = -5;
+            if (fileRead(raw, 1, size, stream) == size) rc = artDecodeBufferedPayload(data, capacity, raw, size);
+            internal_free(raw);
+            if (rc == 0) return 0;
+            // Some old/mod FRMs have inaccurate dataSize. Retain the original
+            // streaming decoder and its file bounds/validation as a fallback.
+            if (fileSeek(stream, 62, SEEK_SET) != 0) return -5;
+        }
+    }
     size_t cursor = sizeof(Art) + paddingForSize(sizeof(Art));
     for (int index = 0; index < ROTATION_COUNT; ++index) {
         int previous = 0;
@@ -1209,18 +1332,15 @@ int artRead(const char* path, unsigned char* data, int capacity)
             continue;
         }
         if (cursor > (size_t)capacity || (fileTell(stream) != 62L + art->dataOffsets[index] && fileSeek(stream, 62L + art->dataOffsets[index], SEEK_SET) != 0)) {
-            fileClose(stream);
             return -5;
         }
         art->padding[index] = (int)(cursor - sizeof(Art)) - art->dataOffsets[index];
         size_t used = 0;
         if (artReadFrameData(data + cursor, capacity - cursor, stream, art->frameCount, &used) != 0) {
-            fileClose(stream);
             return -5;
         }
         cursor += used;
     }
-    fileClose(stream);
     return 0;
 }
 

@@ -152,7 +152,10 @@ void touch_handle_end(SDL_TouchFingerEvent* event)
         Touch* touch = &(touches[index]);
         touch->currentTimestamp = event->timestamp;
 #ifdef __3DS__
-        ctr_input_get_touch(&touch->currentLocation.x, &touch->currentLocation.y);
+        // A zeroed SDL release must not turn an intentional menu tap into
+        // a click at the origin. The last pressed/dragged position is valid.
+        if (ctr_rectMap.active != DISPLAY_MAIN || event->x != 0.0f || event->y != 0.0f)
+            ctr_input_get_touch(&touch->currentLocation.x, &touch->currentLocation.y);
 #else
         touch->currentLocation.x = static_cast<int>(event->x * screenGetWidth());
         touch->currentLocation.y = static_cast<int>(event->y * screenGetHeight());

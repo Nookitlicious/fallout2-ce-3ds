@@ -11,6 +11,7 @@
 #ifdef __3DS__
 #include "platform/ctr/ctr_input.h"
 #include "platform/ctr/ctr_rectmap.h"
+#include "mainmenu.h"
 #endif
 
 namespace fallout {
@@ -398,6 +399,16 @@ void _mouse_info()
         case kTap:
             if (gesture.numberOfTouches == 1) {
 #ifdef __3DS__
+                // Main menu taps select the exact row even if no pointer
+                // movement/hover frame occurred before the stylus release.
+                if (ctr_rectMap.active == DISPLAY_MAIN) {
+                    mouseHideCursor();
+                    _mouse_set_position(gesture.x, gesture.y);
+                    mouseShowCursor();
+                    mouseResetInputState();
+                    mainMenuWindowTap(gesture.x, gesture.y);
+                    break;
+                }
                 // A fast tap may begin and end in the same SDL poll, before
                 // touch_process_gesture moves the cursor on an active frame.
                 if (ctrAlternativeControls() && (isGameplayRectMap(ctr_rectMap.active) || isAlternativeTopPanel(ctr_rectMap.active))) {
@@ -698,6 +709,17 @@ static void ctr_mouse_clip()
     }
 
     _mouse_clip();
+}
+#endif
+
+#ifdef __3DS__
+void mouseResetInputState()
+{
+    // Reset even when the cursor is hidden: _mouse_simulate_input cannot.
+    last_buttons = 0;
+    gMouseEvent = 0;
+    _raw_buttons = 0;
+    gMouseWheelX = gMouseWheelY = 0;
 }
 #endif
 

@@ -14,6 +14,7 @@
 
 #include "file_find.h"
 #include "o3ds_v7_options.h"
+#include "o3ds_alpha3_options.h"
 
 namespace fallout {
 
@@ -67,6 +68,15 @@ int xfileClose(XFile* stream)
     free(stream);
 
     return rc;
+}
+
+bool xfileFirstLooseDirectory(const char* directory)
+{
+    if (!directory || !*directory) return false;
+    for (XBase* base = gXbaseHead; base; base = base->next) {
+        if (!base->isDbase) return compat_stricmp(base->path, directory) == 0;
+    }
+    return false;
 }
 
 bool xfilePrimaryLoosePath(const char* relativePath, const char* directory)
@@ -173,7 +183,12 @@ XFile* xfileOpen(const char* filePath, const char* mode)
             if (mode[0] != 'r' || strchr(mode, '+') != nullptr) {
                 setvbuf(stream->file, nullptr, _IOFBF, 64 * 1024);
             } else {
-                setvbuf(stream->file, nullptr, _IOFBF, 8 * 1024);
+                const char* ext = strrchr(filePath, '.');
+                const bool mapRead = ext && (compat_stricmp(ext, ".map") == 0 || compat_stricmp(ext, ".sav") == 0);
+                const size_t bufferSize = mapRead && o3dsAlpha3FastLoad() ? 64 * 1024 : 8 * 1024;
+                if (setvbuf(stream->file, nullptr, _IOFBF, bufferSize) != 0 && bufferSize != 8 * 1024) {
+                    setvbuf(stream->file, nullptr, _IOFBF, 8 * 1024);
+                }
             }
             // A newly truncated or write-only stream cannot contain a gzip header.
             if (mode[0] == 'w' || (mode[0] == 'a' && strchr(mode, '+') == nullptr)) return stream;

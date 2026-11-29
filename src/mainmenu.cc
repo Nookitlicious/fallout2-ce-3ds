@@ -27,6 +27,7 @@
 #include "platform/ctr/ctr_mod_profiles.h"
 #include "platform/ctr/ctr_gfx.h"
 #include "platform/ctr/ctr_original_menu.h"
+#include "platform/ctr/ctr_input.h"
 #endif
 
 namespace fallout {
@@ -60,7 +61,9 @@ static bool _in_main_menu = false;
 static bool gMainMenuWindowInitialized = false;
 
 // 0x51950C
+#ifndef __3DS__
 static unsigned int gMainMenuScreensaverDelay = 120000;
+#endif
 
 // 0x519510
 static const int gMainMenuButtonKeyBindings[MAIN_MENU_BUTTON_COUNT] = {
@@ -402,6 +405,15 @@ int _main_menu_is_enabled()
     return 1;
 }
 
+#ifdef __3DS__
+void mainMenuWindowTap(int x, int y)
+{
+    if (!_in_main_menu || !gMainMenuWindowInitialized || gMainMenuWindowHidden) return;
+    const int row = ctr_menu::rowAt(x, y);
+    if (row >= 0) _win_button_press_and_release(gMainMenuButtons[row]);
+}
+#endif
+
 // 0x481AEC
 int mainMenuWindowHandleEvents()
 {
@@ -409,9 +421,10 @@ int mainMenuWindowHandleEvents()
 
     bool oldCursorIsHidden = cursorIsHidden();
 #ifdef __3DS__
-    // Keep the initial cursor off the helmet. Touch input moves it normally.
+    // Do not carry a movie skip, held stylus, or mouse release into INTRO.
+    ctr_input_reset_modal_input();
     mouseHideCursor();
-    _mouse_set_position(ctr_menu::RowX + ctr_menu::RowWidth / 2, ctr_menu::rowY(0) + ctr_menu::RowHeight / 2);
+    _mouse_set_position(ctr_menu::IdleCursorX, ctr_menu::IdleCursorY);
     if (!oldCursorIsHidden) {
         mouseShowCursor();
     }
@@ -420,7 +433,9 @@ int mainMenuWindowHandleEvents()
         mouseShowCursor();
     }
 
+#ifndef __3DS__
     unsigned int tick = getTicks();
+#endif
 
     int rc = -1;
     while (rc == -1) {
@@ -474,12 +489,13 @@ int mainMenuWindowHandleEvents()
             break;
         } else if (_game_user_wants_to_quit == 2) {
             _game_user_wants_to_quit = 0;
-        } else {
-            if (getTicksSince(tick) >= gMainMenuScreensaverDelay) {
-                rc = MAIN_MENU_TIMEOUT;
-            }
         }
-
+#ifndef __3DS__
+        else if (getTicksSince(tick) >= gMainMenuScreensaverDelay) {
+            rc = MAIN_MENU_TIMEOUT;
+        }
+#endif
+        // On 3DS, leave the menu open until the player chooses an option.
         renderPresent();
         sharedFpsLimiter.throttle();
     }

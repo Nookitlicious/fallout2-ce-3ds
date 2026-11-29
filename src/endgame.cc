@@ -1,4 +1,7 @@
 #include "endgame.h"
+#ifdef __3DS__
+#include "platform/ctr/ctr_achievements.h"
+#endif
 
 #include <ctype.h>
 #include <limits.h>
@@ -233,6 +236,10 @@ void endgamePlaySlideshow()
 // 0x43F810
 void endgamePlayMovie()
 {
+#ifdef __3DS__
+    ctr_ach::scan(true);
+    ctr_ach::finishStory();
+#endif
     backgroundSoundDelete();
     isoDisable();
     paletteFadeTo(gPaletteBlack);

@@ -89,6 +89,10 @@ int gameMouseGetCursor();
 void gmouse_set_mapper_mode(int mode);
 void gameMouseSetMode(int a1);
 int gameMouseGetMode();
+#ifdef __3DS__
+Object* ctrCombatCursorTarget();
+int ctrCombatMoveCost();
+#endif
 void gameMouseCycleMode();
 void _gmouse_3d_refresh();
 void gameMouseResetBouncingCursorFid();
@@ -97,6 +101,7 @@ void gameMouseObjectsHide();
 bool gameMouseObjectsIsVisible();
 int gameMouseRenderPrimaryAction(int x, int y, int menuItem, int width, int height);
 int _gmouse_3d_pick_frame_hot(int* a1, int* a2);
+int gameMouseActionIconFid(int menuItem, bool highlighted);
 int gameMouseRenderActionMenuItems(int x, int y, const int* menuItems, int menuItemsCount, int width, int height);
 int gameMouseHighlightActionMenuItemAtIndex(int menuItemIndex);
 void gameMouseLoadItemHighlight();

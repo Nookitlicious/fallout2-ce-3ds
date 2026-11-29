@@ -51,6 +51,10 @@ int interfaceBarSwapHands(bool animated);
 int interfaceGetItemActions(int* leftItemAction, int* rightItemAction);
 int interfaceCycleItemAction();
 void _intface_use_item();
+#ifdef __3DS__
+void ctrCombatReload();
+void ctrCombatAim();
+#endif
 int interfaceGetCurrentHand();
 int interfaceGetActiveItem(Object** a1);
 int _intface_update_ammo_lights();

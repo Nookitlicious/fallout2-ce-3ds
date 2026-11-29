@@ -4,16 +4,9 @@
 #include "platform/ctr/ctr_main_menu_layout.h"
 using namespace fallout::ctr_menu;
 
-int rowAt(int x, int y)
-{
-    if (x < RowX || x >= RowX + RowWidth) return -1;
-    for (int row = 0; row < RowCount; ++row) {
-        if (y >= rowY(row) && y < rowY(row) + RowHeight) return row;
-    }
-    return -1;
-}
 int main()
 {
+    assert(rowAt(IdleCursorX, IdleCursorY) == -1);
     int hit[RowCount] = {};
     int blank = 0;
     for (int y = 0; y < 240; ++y) {

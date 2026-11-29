@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "proto_types.h"
+#include "obj_types.h"
 #include "platform_compat.h"
 namespace fallout {
 constexpr size_t O3DS_CRITTER_PROTO_BYTES = 416;
@@ -19,6 +20,33 @@ inline void o3dsEncodeCritter(const CritterProto& p, unsigned char* out) {
     for (int v : p.data.bonusStats) word(v);
     for (int v : p.data.skills) word(v);
     word(p.data.bodyType); word(p.data.experience); word(p.data.killType); word(p.data.damageType);
+}
+// Decode the exact canonical disk order used by protoRead/protoCritterDataRead.
+// Only validated 416-byte records may enter the deferred table.
+inline bool o3dsDecodeCritter(int pid, const unsigned char* bytes, size_t size, CritterProto& p) {
+    static_assert(sizeof(int) == 4, "32-bit prototype fields required");
+    if (!bytes || size != O3DS_CRITTER_PROTO_BYTES) return false;
+    auto word = [&bytes]() {
+        uint32_t v = (uint32_t(bytes[0]) << 24) | (uint32_t(bytes[1]) << 16)
+            | (uint32_t(bytes[2]) << 8) | uint32_t(bytes[3]);
+        bytes += 4;
+        int result;
+        memcpy(&result, &v, sizeof(result));
+        return result;
+    };
+    CritterProto decoded{};
+    decoded.pid = word();
+    if (decoded.pid != pid || PID_TYPE(pid) != OBJ_TYPE_CRITTER) return false;
+    decoded.messageId = word(); decoded.fid = word(); decoded.lightDistance = word();
+    decoded.lightIntensity = word(); decoded.flags = word(); decoded.extendedFlags = word(); decoded.sid = word();
+    decoded.headFid = word(); decoded.aiPacket = word(); decoded.team = word(); decoded.data.flags = word();
+    for (int& v : decoded.data.baseStats) v = word();
+    for (int& v : decoded.data.bonusStats) v = word();
+    for (int& v : decoded.data.skills) v = word();
+    decoded.data.bodyType = word(); decoded.data.experience = word();
+    decoded.data.killType = word(); decoded.data.damageType = word();
+    p = decoded;
+    return true;
 }
 // Stores exact canonical-sized records, never live pointers. V10.1 may hold
 // validated restored records before their private working file is needed.

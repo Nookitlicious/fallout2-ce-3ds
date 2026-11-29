@@ -2,13 +2,79 @@
 
 An unofficial enhanced fork of [MrHuu's Nintendo 3DS port](https://github.com/MrHuu/fallout2-ce-3ds) of [Fallout 2 Community Edition](https://github.com/alexbatalov/fallout2-ce). Focused on Old Nintendo 3DS performance, dual-screen layouts, touch controls and experimental mod compatibility while retaining original Fallout 2 gameplay.
 
-**Latest beta: v2.0 Beta 1** — based on Alpha 17. [Release downloads (CIA and 3DSX)](https://github.com/Nookitlicious/fallout2-ce-3ds/releases).
+**Current release: V3.0 Beta 1** — pre-release. [Release downloads (CIA and 3DSX)](https://github.com/Nookitlicious/fallout2-ce-3ds/releases).
 
-Previous release: [v1.1.1 Beta](https://github.com/Nookitlicious/fallout2-ce-3ds/releases). Back up your saves before updating or trying mods. A legally obtained copy of Fallout 2 is required; original game data is not included.
+Previous release: [v2.0 Beta 2.8](https://github.com/Nookitlicious/fallout2-ce-3ds/releases). Back up your saves before updating or trying mods. A legally obtained copy of Fallout 2 is required; original game data is not included.
 
 ## Screenshots
 
-Original screenshots from the current development build (no generated artwork). The top and bottom screens are shown side by side for each interface.
+Original hardware screenshots from the V3.0 development cycle, not mockups. Top and bottom screens are shown side by side.
+
+**Classic layout**
+
+<p>
+  <img src="docs/screenshots/v3-classic-top.png" alt="Classic layout, top screen" width="400">
+  <img src="docs/screenshots/v3-classic-bot.png" alt="Classic layout, bottom screen" width="320">
+</p>
+
+**Alternative layout**
+
+<p>
+  <img src="docs/screenshots/v3-alternative-top.png" alt="Alternative layout, top screen" width="400">
+  <img src="docs/screenshots/v3-alternative-bot.png" alt="Alternative layout, bottom screen" width="320">
+</p>
+
+**Touch Play joystick (earlier development build)**
+
+<p>
+  <img src="docs/screenshots/v3-touch-joystick-top.png" alt="Touch Play joystick (earlier development build), top screen" width="400">
+  <img src="docs/screenshots/v3-touch-joystick-bot.png" alt="Touch Play joystick (earlier development build), bottom screen" width="320">
+</p>
+
+**Touch Play square pad and achievement notification**
+
+<p>
+  <img src="docs/screenshots/v3-touch-achievement-top.png" alt="Touch Play square pad and achievement notification, top screen" width="400">
+  <img src="docs/screenshots/v3-touch-achievement-bot.png" alt="Touch Play square pad and achievement notification, bottom screen" width="320">
+</p>
+
+**Achievement collection**
+
+<p>
+  <img src="docs/screenshots/v3-achievements-top.png" alt="Achievement collection, top screen" width="400">
+  <img src="docs/screenshots/v3-achievements-bot.png" alt="Achievement collection, bottom screen" width="320">
+</p>
+
+**Control presets**
+
+<p>
+  <img src="docs/screenshots/v3-presets-top.png" alt="Control presets, top screen" width="400">
+  <img src="docs/screenshots/v3-presets-bot.png" alt="Control presets, bottom screen" width="320">
+</p>
+
+**Advanced controls**
+
+<p>
+  <img src="docs/screenshots/v3-advanced-top.png" alt="Advanced controls, top screen" width="400">
+  <img src="docs/screenshots/v3-advanced-bot.png" alt="Advanced controls, bottom screen" width="320">
+</p>
+
+**Gameplay settings**
+
+<p>
+  <img src="docs/screenshots/v3-gameplay-top.png" alt="Gameplay settings, top screen" width="400">
+  <img src="docs/screenshots/v3-gameplay-bot.png" alt="Gameplay settings, bottom screen" width="320">
+</p>
+
+**In-game field manual**
+
+<p>
+  <img src="docs/screenshots/v3-field-manual-top.png" alt="In-game field manual, top screen" width="400">
+  <img src="docs/screenshots/v3-field-manual-bot.png" alt="In-game field manual, bottom screen" width="320">
+</p>
+
+
+### Earlier interface screenshots
 
 **Mod profile manager**
 
@@ -35,7 +101,46 @@ Original screenshots from the current development build (no generated artwork). 
 
 </details>
 
-## What's new in v2.0 Beta 1
+## What's new in V3.0 Beta 1
+
+This pre-release consolidates the development work since V2.0 Beta 2.8, including the Alpha 14.3 combat-monitor revision.
+
+### Achievements
+
+- 50 persistent achievements for vanilla Fallout 2, including progress tracking and a completion achievement for earning the other 49.
+- Achievement collection with original in-game artwork and unlock dates.
+- Top-right notifications during exploration and combat; notifications wait while menus are open.
+- Existing saves can unlock eligible achievements from recorded progress. New event-based counters cannot reconstruct historical actions. Mod-specific achievement collections are not implemented.
+
+### Controls and handheld interface
+
+- Classic, Alternative and Touch Play presets; Touch Play uses a dedicated Pip-Boy-style bottom HUD.
+- Circular joystick or square touch pad, configurable cursor speed, joystick roles, direct movement and auto run.
+- Advanced settings for deadzone, camera pan speed and direct movement sensitivity; Gameplay settings for camera follow and remembered zoom.
+- New-model ZL/ZR zoom and C-stick camera panning when enabled.
+- Expanded in-game field manual and control settings.
+- Quick Save (hold START, tap R) and Quick Load (hold START, tap L; confirmation required).
+
+### Inventory and combat
+
+- Tap an item for the floating action menu; drag to move or equip it. Top-screen item name, artwork and details use an adapted Pip-Boy panel.
+- Touch Play combat overlay with previous/next target, reload, aimed-shot mode and AP previews; red TARGET/LOG toggle restores the original full-size message monitor.
+- Turn and combat-exit controls retain the original game rules.
+- Smooth optional camera follow in exploration and combat; manual pan takes priority.
+
+### Performance and compatibility
+
+- Compressed DAT read-ahead and batched critter/world-map reads, with compatibility flags for troubleshooting.
+- Old 3DS-focused loading, artwork and resource handling improvements; no new benchmark figures are claimed.
+- Existing mod profiles and separate profile saves retained. Mod compatibility remains experimental; see the earlier hardware results below.
+
+### Beta testing status
+
+The maintainer's development builds compiled for CIA and 3DSX. Hardware screenshots demonstrate the layout presets, achievement notification and collection, settings tabs and field manual. Full campaign, mod, save migration, combat-overlay and separate CIA/3DSX regression testing remain incomplete. Back up saves and achievement data before upgrading.
+
+See the [V3.0 controls guide](docs/v3.0-beta1-controls.md) and [release notes](docs/v3.0-beta1-release-notes.md) for details.
+
+## Previous improvements (V2.0 Beta 1)
 
 This release consolidates the v1.1 improvements and the v1.2 Alpha 1–17 development cycle. Alpha 17 is the tested gameplay baseline; this beta packages that baseline with updated release documentation.
 
@@ -87,16 +192,21 @@ This release consolidates the v1.1 improvements and the v1.2 Alpha 1–17 develo
 
 ## Controls Guide
 
+Open **Options > Controls** for the in-game field manual or **Options > Control Settings** to configure presets. See the [V3.0 controls guide](docs/v3.0-beta1-controls.md) for Touch Play, Advanced, Gameplay, combat and inventory controls. The table below describes classic gameplay; mappings vary by preset.
+
 ### Normal Gameplay
 
 | Button | Function |
 |---|---|
 | Circle Pad | Move cursor |
-| C-stick (New models) | Move cursor |
+| C-stick (New models) | Pan gameplay view when enabled |
 | D-pad | Scroll gameplay view |
 | R | Left-click / Move / Interact |
 | L | Right-click / Change cursor mode |
-| A / ZL | Switch gameplay and interface focus |
+| A | Switch gameplay and interface focus |
+| ZL / ZR (New models) | Zoom out / in when enabled |
+| START + R | Quick Save |
+| START + L | Quick Load (confirmation) |
 | SELECT | Cycle display layouts |
 | SELECT + Up | Zoom in |
 | SELECT + Down | Zoom out |
@@ -151,7 +261,7 @@ You need a 3DS capable of running homebrew, an SD card and your own copy of Fall
 
 1. Install Fallout 2 on your PC and locate its game data.
 2. Create `3ds/fallout2/` at the root of your SD card. Copy `master.dat`, `critter.dat`, `patch000.dat` (if present), the `data/` directory and any separate `sound/` directory from your installed copy. Keep a backup of your original files and saves. If copying `fallout2.cfg`, use relative paths instead of PC-specific absolute paths.
-3. Download the desired CIA or 3DSX from the [Releases page](https://github.com/Nookitlicious/fallout2-ce-3ds/releases). Choose v2.0 Beta 1 for the latest beta and experimental mod support.
+3. Download the desired CIA or 3DSX from the [Releases page](https://github.com/Nookitlicious/fallout2-ce-3ds/releases). Choose V3.0 Beta 1 for this update and experimental mod support.
 4. For CIA, copy it to your SD card and install using FBI on a compatible homebrew-enabled system. Launch from the HOME Menu. For 3DSX, copy the downloaded 3DSX (rename it to `fallout2-ce.3dsx`) into `3ds/fallout2/` and launch it through the Homebrew Launcher.
 
 Example SD card layout (`sd:/` means the root of the SD card):
@@ -257,7 +367,7 @@ Some Sfall features, including script hook registration/dispatch, are not implem
 
 ## Build from source (CIA and 3DSX)
 
-The 3DS target uses `Makefile.ctr`. Alpha 17 was compiled and tested by the maintainer. The v2.0 Beta 1 packaging update changes the CIA version metadata and documentation only; a fresh beta build still needs to be compiled and checked.
+The 3DS target uses `Makefile.ctr`. V3.0 Beta 1 uses the 3DS toolchain and CIA version metadata 3.0.1.
 
 ### Requirements
 
@@ -284,7 +394,7 @@ make -f Makefile.ctr clean
 make -f Makefile.ctr
 ```
 
-For an exact release-source build, check out the release tag before compiling (planned tag: `v2.0-beta1`). The expected build outputs are `fallout2-ce.cia`, `fallout2-ce.3dsx`, and `fallout2-ce.elf` (the latter is useful for crash diagnosis). The Makefile generates the RomFS texture from `os/ctr/gfx/frame_tex.t3s` and its PNG source using `tex3ds`; compiled outputs are not needed in source control. Install the compiled CIA or 3DSX and place your original game files on the SD card as described above. Keep your commercial game files outside the source checkout: the clean target deletes generated `romfs/` contents.
+For an exact release-source build, check out the release tag before compiling (tag: `v3.0-beta1`). The expected build outputs are `fallout2-ce.cia`, `fallout2-ce.3dsx`, and `fallout2-ce.elf` (the latter is useful for crash diagnosis). The Makefile generates the RomFS texture from `os/ctr/gfx/frame_tex.t3s` and its PNG source using `tex3ds`; compiled outputs are not needed in source control. Install the compiled CIA or 3DSX and place your original game files on the SD card as described above. Keep your commercial game files outside the source checkout: the clean target deletes generated `romfs/` contents.
 
 ## Reporting bugs and contributing
 
@@ -311,3 +421,7 @@ This project builds upon Fallout 2 Community Edition and MrHuu's original Ninten
 For the original project's Windows, Linux, macOS, Android and iOS instructions and general configuration information, see the [upstream Community Edition README](https://github.com/alexbatalov/fallout2-ce). Those platforms are not the focus of this fork's 3DS beta.
 
 The source code is available under the [Sustainable Use License](LICENSE.md), with existing third-party notices and licenses retained. Original Fallout 2 game assets and separately distributed mods remain subject to their respective rights and licenses.
+
+### Development documentation
+
+The [Alpha 14.1 field manual](docs/v2.0-beta2.9-alpha14.1-controls.md) is retained for development history. See the [V3.0 guide](docs/v3.0-beta1-controls.md) for the current controls.

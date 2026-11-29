@@ -69,6 +69,9 @@ bool xbaseReopenAll(char* paths);
 bool xbaseOpen(const char* path);
 // True only when the first writable directory is also the first possible read source.
 bool xfilePrimaryLoosePath(const char* relativePath, const char* directory);
+// Checks only the first directory-based search base, not archive precedence.
+// Use for deferred writes; not sufficient to choose a read source.
+bool xfileFirstLooseDirectory(const char* directory);
 bool xlistInit(const char* pattern, XList* xlist);
 void xlistFree(XList* xlist);
 

@@ -1,5 +1,6 @@
 #ifdef __3DS__
 #include "platform/ctr/ctr_mod_profiles.h"
+#include "platform/ctr/ctr_combat_ui.h"
 #endif
 #include "game.h"
 
@@ -627,6 +628,10 @@ int gameHandleKey(int eventCode, bool isInCombatMode)
     }
 
     switch (eventCode) {
+#ifdef __3DS__
+    case ctr_combat_ui::Reload: if(isInCombatMode)ctrCombatReload();break;
+    case ctr_combat_ui::Aim: if(isInCombatMode)ctrCombatAim();break;
+#endif
     case -20:
         if (interfaceBarEnabled()) {
             _intface_use_item();
@@ -986,6 +991,14 @@ int gameHandleKey(int eventCode, bool isInCombatMode)
         }
         break;
     case KEY_F7:
+#ifdef __3DS__
+        {
+            const char* body[]={"Unsaved progress will be lost."};
+            if (showDialogBox("Quick load?", body, 1, 169, 117,
+                    _colorTable[32328], nullptr, _colorTable[32328], DIALOG_BOX_YES_NO | DIALOG_BOX_LARGE) != 1
+                || _game_user_wants_to_quit != 0) break;
+        }
+#endif
         if (1) {
             soundPlayFile("ib1p1xx1");
 

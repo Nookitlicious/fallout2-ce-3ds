@@ -1,4 +1,10 @@
 #include "combat.h"
+#ifdef __3DS__
+#include "platform/ctr/ctr_achievements.h"
+#include "platform/ctr/ctr_combat_ui.h"
+#include "platform/ctr/ctr_rectmap.h"
+#include "platform/ctr/ctr_input.h"
+#endif
 
 #include <limits.h>
 #include <stdio.h>
@@ -2369,6 +2375,36 @@ Object* _combat_whose_turn()
     }
 }
 
+#ifdef __3DS__
+bool ctrCombatPlayerTurn() {
+    return gDude && isInCombat() && _combat_whose_turn()==gDude &&
+        (gCombatState & COMBAT_STATE_0x02) && interfaceBarEnabled() &&
+        GameMode::isInGameMode(GameMode::kPlayerTurn);
+}
+bool ctrCombatVisibleEnemy(Object* target) {
+    if(!gDude || !target || target==gDude || PID_TYPE(target->pid)!=OBJ_TYPE_CRITTER ||
+        target->elevation!=gDude->elevation || (target->flags & OBJECT_HIDDEN) ||
+        !critterIsActive(target) || target->data.critter.combat.team==gDude->data.critter.combat.team ||
+        !tileIsValid(target->tile)) return false;
+    // Same unobstructed sight condition used by the native hostile outline.
+    return !_combat_is_shot_blocked(gDude,gDude->tile,target->tile,target,nullptr);
+}
+Object* ctrCombatCycleTarget(Object* current,int direction) {
+    if(!ctrCombatPlayerTurn()||!_combat_list)return nullptr;
+    // Only current combat participants, with no persistent object pointers.
+    int index=-1;
+    for(int i=0;i<_list_com;++i)if(_combat_list[i]==current){index=i;break;}
+    for(int i=0;i<_list_com;++i){
+        index=ctr_combat_ui::cycleIndex(index,_list_com,direction);
+        Object* obj=_combat_list[index];
+        if(!ctrCombatVisibleEnemy(obj))continue;
+        Rect r;objectGetRect(obj,&r);
+        if(r.right>=0&&r.left<screenGetWidth()&&r.bottom>=0&&r.top<screenGetHeight()-INTERFACE_BAR_HEIGHT)return obj;
+    }
+    return nullptr;
+}
+#endif
+
 // 0x4217E8
 void _combat_data_init(Object* obj)
 {
@@ -3453,6 +3489,9 @@ void _combat(CombatStartData* csd)
             interfaceBarEndButtonsHide(true);
             _gmouse_enable_scrolling();
             _combat_over();
+#ifdef __3DS__
+            if(_game_user_wants_to_quit==0&&!critterIsDead(gDude)&&critterGetHitPoints(gDude)==1)ctr_ach::event(ctr_ach::OneHP);
+#endif
             scriptsExecMapUpdateProc();
         }
 
@@ -5360,7 +5399,25 @@ void _combat_anim_finished()
             _combat_call_display = false;
         }
 
+#ifdef __3DS__
+        const bool achievementAttack=_main_ctd.attacker==gDude&&ctr_ach::supported();
+        Object* achievementTarget=_main_ctd.defender;
+        const bool achievementFoe=achievementAttack&&achievementTarget&&achievementTarget!=gDude&&PID_TYPE(achievementTarget->pid)==OBJ_TYPE_CRITTER&&!critterIsDead(achievementTarget)&&!_critter_flag_check(achievementTarget->pid,CRITTER_INVULNERABLE)&&achievementTarget->data.critter.combat.team!=gDude->data.critter.combat.team;
+        const bool achievementFull=achievementFoe&&critterGetHitPoints(achievementTarget)>=critterGetStat(achievementTarget,STAT_MAXIMUM_HIT_POINTS);
+        const bool achievementHit=achievementFoe&&(_main_ctd.attackerFlags&DAM_HIT)!=0;
+        const bool achievementCritical=achievementHit&&(_main_ctd.attackerFlags&DAM_CRITICAL)!=0;
+        const bool achievementLethal=achievementHit&&(_main_ctd.defenderFlags&DAM_DEAD)!=0;
+        const bool achievementUnarmed=achievementLethal&&weaponGetAttackTypeForHitMode(weapon,_main_ctd.hitMode)==ATTACK_TYPE_UNARMED;
+        const int achievementRounds=achievementAttack&&weapon&&ammoGetCapacity(weapon)>0?std::max(0,_main_ctd.ammoQuantity):0;
+#endif
         _apply_damage(&_main_ctd, true);
+#ifdef __3DS__
+        if(achievementRounds)ctr_ach::event(ctr_ach::Rounds,achievementRounds);
+        if(achievementCritical)ctr_ach::event(ctr_ach::Criticals);
+        // Damage can execute scripts that remove objects; do not dereference the target afterwards.
+        if(achievementUnarmed)ctr_ach::event(ctr_ach::UnarmedKills);
+        if(achievementLethal&&achievementFull)ctr_ach::event(ctr_ach::OneShot);
+#endif
 
         Object* attacker = _main_ctd.attacker;
         if (attacker == gDude && _combat_highlight == 2) {
@@ -5605,6 +5662,10 @@ static int calledShotSelectHitLocation(Object* critter, int* hitLocation, int hi
 
     _gmouse_disable(0);
     gameMouseSetCursor(MOUSE_CURSOR_ARROW);
+#ifdef __3DS__
+    ScopedCharacterModalMap aimedMap(DISPLAY_CALLED_SHOT,calledShotWindowX,calledShotWindowY,
+        CALLED_SHOT_WINDOW_WIDTH,CALLED_SHOT_WINDOW_HEIGHT,ctrTouchPlay());
+#endif
 
     int eventCode;
     while (true) {

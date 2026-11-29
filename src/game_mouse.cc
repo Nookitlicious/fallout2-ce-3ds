@@ -315,6 +315,9 @@ static int gameMouseSetBouncingCursorFid(int fid);
 static Object* gameMouseGetObjectUnderCursor(int objectType, bool a2, int elevation);
 static int gameMouseRenderAccuracy(const char* string, int color);
 static int gameMouseRenderActionPoints(const char* string, int color);
+#ifdef __3DS__
+static int ctrMoveCost=-1;
+#endif
 static int gameMouseObjectsInit();
 static int gameMouseObjectsReset();
 static void gameMouseObjectsFree();
@@ -807,6 +810,9 @@ void gameMouseRefresh()
         }
 
         char formattedActionPoints[8];
+#ifdef __3DS__
+        ctrMoveCost=-1;
+#endif
         int color;
         int distance = _make_path(gDude, gDude->tile, gGameMouseHexCursor->tile, nullptr, 1);
         if (distance != 0) {
@@ -816,6 +822,9 @@ void gameMouseRefresh()
             } else {
                 int actionPointsMax = critterGetMovementPointCostAdjustedForCrippledLegs(gDude, distance);
                 int actionPointsRequired = std::max(0, actionPointsMax - _combat_free_move);
+#ifdef __3DS__
+                ctrMoveCost=actionPointsRequired;
+#endif
 
                 if (actionPointsRequired <= gDude->data.critter.combat.ap) {
                     snprintf(formattedActionPoints, sizeof(formattedActionPoints), "%d", actionPointsRequired);
@@ -1661,6 +1670,18 @@ Object* gameMouseGetObjectUnderCursor(int objectType, bool a2, int elevation)
     return v4;
 }
 
+#ifdef __3DS__
+int ctrCombatMoveCost() {
+    return gGameMouseMode==GAME_MOUSE_MODE_MOVE && _gmouse_3d_hover_test && gGameMouseHexCursor &&
+        dword_518D9C==gGameMouseHexCursor->tile ? ctrMoveCost : -1;
+}
+Object* ctrCombatCursorTarget() {
+    if(gameMouseGetMode()!=GAME_MOUSE_MODE_CROSSHAIR)return nullptr;
+    Object* target=gameMouseGetObjectUnderCursor(OBJ_TYPE_CRITTER,false,gElevation);
+    return ctrCombatVisibleEnemy(target)?target:nullptr;
+}
+#endif
+
 // 0x44CFA0
 int gameMouseRenderPrimaryAction(int x, int y, int menuItem, int width, int height)
 {
@@ -1747,6 +1768,12 @@ int _gmouse_3d_pick_frame_hot(int* a1, int* a2)
 }
 
 // 0x44D214
+int gameMouseActionIconFid(int menuItem, bool highlighted)
+{
+    if(menuItem<0 || menuItem>=GAME_MOUSE_ACTION_MENU_ITEM_COUNT) return -1;
+    return buildFid(OBJ_TYPE_INTERFACE, gGameMouseActionMenuItemFrmIds[menuItem]-(highlighted?1:0), 0, 0, 0);
+}
+
 int gameMouseRenderActionMenuItems(int x, int y, const int* menuItems, int menuItemsLength, int width, int height)
 {
     _gmouse_3d_menu_actions_start = nullptr;

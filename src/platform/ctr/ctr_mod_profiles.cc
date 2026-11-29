@@ -24,6 +24,7 @@
 #include "ctr_input.h"
 #include "ctr_metal_menu.h"
 #include "ctr_controls_help.h"
+#include "ctr_achievements_menu.h"
 #include "ctr_gfx.h"
 namespace fallout {
 namespace {
@@ -205,12 +206,13 @@ int ctrModProfileMenu() {
         label(145,184,350,restartRequired?"Then EXIT and relaunch":failed?"Selection failed":"Activate, then relaunch",green);
         fontSetCurrent(101);
         panel(160,240,320,240,dark);
-        size_t page=(selected/4)*4;
-        bool buttonsOk=true, openHelp=false, openSettings=false;
+        size_t page=(selected/3)*3;
+        bool buttonsOk=true, openHelp=false, openSettings=false, openAchievements=false;
         auto button=[&](int x,int y,int width,int height,int code,const std::string& text,bool highlight,bool lamp=true){
             if (metalMenu.button(win,x,y,width,height,width,height,code,text.c_str(),highlight,lamp)<0) buttonsOk=false;
         };
-        for(size_t i=0;i<4 && page+i<profiles.size();++i) button(164,244+int(i)*41,312,39,2000+int(i),profiles[page+i]+(profiles[page+i]==active?"  [ACTIVE]":""),page+i==selected);
+        for(size_t i=0;i<3 && page+i<profiles.size();++i) button(164,244+int(i)*41,312,39,2000+int(i),profiles[page+i]+(profiles[page+i]==active?"  [ACTIVE]":""),page+i==selected);
+        button(164,367,312,39,2017,"ACHIEVEMENTS",false);
         button(164,410,72,29,2010,"PREV",false,false); button(240,410,72,29,2011,"NEXT",false,false);
         button(316,410,160,29,2014,"ACTIVATE",false); button(164,443,74,33,2012,"PREFS",false,false); button(241,443,74,33,2015,"GUIDE",false,false); button(318,443,80,33,2016,"SETUP",false,false); button(401,443,75,33,2013,"BACK",false,false);
         windowRefresh(win);
@@ -227,20 +229,22 @@ int ctrModProfileMenu() {
                 continue;
             }
             if(key==KEY_ESCAPE || key==2013){done=true;break;}
+            if(key==2017){openAchievements=true;break;}
             if(key==2012){result=1;done=true;break;}
             if(key==2015 || (pressed & KEY_X)){openHelp=true;break;}
             if(key==2016 || (pressed & KEY_Y)){openSettings=true;break;}
             if(key==KEY_ARROW_UP){if(selected>0)--selected;break;}
             if(key==KEY_ARROW_DOWN){if(selected+1<profiles.size())++selected;break;}
-            if(key==2010 || key==KEY_ARROW_LEFT){selected=page>=4?page-4:0;break;}
-            if(key==2011 || key==KEY_ARROW_RIGHT){if(page+4<profiles.size())selected=page+4;break;}
-            if(key>=2000 && key<2004 && page+size_t(key-2000)<profiles.size()){selected=page+size_t(key-2000);failed=false;break;}
+            if(key==2010 || key==KEY_ARROW_LEFT){selected=page>=3?page-3:0;break;}
+            if(key==2011 || key==KEY_ARROW_RIGHT){if(page+3<profiles.size())selected=page+3;break;}
+            if(key>=2000 && key<2003 && page+size_t(key-2000)<profiles.size()){selected=page+size_t(key-2000);failed=false;break;}
             if(key==2014 || key==KEY_RETURN){if(n==active){done=true;break;} ctrModProfileStage(("Activation requested: "+n).c_str()); if((n=="vanilla"||ready(n))&&save(n)){ctrModProfileStage(("Selection saved; return to main menu and EXIT: "+n).c_str());restartRequired=true;}else {failed=true;ctrModProfileStage("Selection save failed");}break;}
         }
         windowDestroy(win);
         metalMenu.clear();
-        if(openHelp || openSettings) {
-            if(openSettings) ctrControlSettingsMenu();
+        if(openHelp || openSettings || openAchievements) {
+            if(openAchievements) ctr_ach::showMenu();
+            else if(openSettings) ctrControlSettingsMenu();
             else ctrControlsHelpMenu();
             previous=ctr_input.frame.kHeld;
             if(_game_user_wants_to_quit==3){result=2;done=true;}

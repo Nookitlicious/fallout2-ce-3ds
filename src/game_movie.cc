@@ -258,9 +258,15 @@ int gameMoviePlay(int movie, int flags)
         mouseShowCursor();
     }
 
+#ifdef __3DS__
+    // The desktop drain loop does not poll native 3DS input. A stale click
+    // can otherwise survive a movie transition until the cursor moves.
+    ctr_input_reset_modal_input();
+#else
     while (mouseGetEvent() != 0) {
         _mouse_info();
     }
+#endif
 
     mouseHideCursor();
     colorCycleDisable();

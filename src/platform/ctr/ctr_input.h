@@ -2,6 +2,8 @@
 #define FALLOUT_PLATFORM_CTR_INPUT_H_
 
 #include <3ds.h>
+#include "ctr_touch_play.h"
+#include "ctr_advanced_controls.h"
 
 //#include "plib/gnw/svga.h"
 
@@ -45,6 +47,11 @@ bool ctrTouchPlay();
 int ctrControlPreset();
 bool ctrSetControlPreset(int preset);
 bool ctrTouchControlsSwapped();
+bool ctrTouchSquarePad();
+bool ctrSetControlSettings(int preset,bool swapped,int speedPercent,bool square);
+ctr_advanced::Values ctrAdvancedControls();
+bool ctrSetControlSettings(int preset,bool swapped,int speedPercent,bool square,ctr_advanced::Values advanced);
+int ctrTouchDeadzonePixels();
 bool ctrDirectMovement();
 bool ctrAlwaysRun();
 bool ctrSetControlPreset(int preset, bool swapped, bool direct, bool run);
@@ -52,12 +59,17 @@ bool ctrSetControlPreset(int preset, bool swapped);
 int ctrCursorSpeedPercent();
 bool ctrSetControlPreset(int preset, bool swapped, int speedPercent);
 void ctrTouchPlayState(int* dx, int* dy);
+ctr_touch::Action ctrTouchPressedAction();
 bool ctrSetAlternativeControls(bool enabled);
 void ctr_input_center_mouse(void);
 void ctrRememberAlternativeCursor();
 
+bool ctrInventoryStylusHeld();
+bool ctrInventoryStylusPressed();
 void ctr_input_get_touch(int *newX, int *newY);
 void ctr_input_process(void);
+// Clear old movie/menu inputs without waiting for cursor motion.
+void ctr_input_reset_modal_input();
 // Only menus with an explicit quit handler opt into orderly shutdown.
 void ctr_input_set_menu_quit(bool enabled);
 

@@ -15,6 +15,8 @@
 #endif
 
 #include "platform_compat.h"
+#include "o3ds_alpha7_options.h"
+#include "o3ds_alpha8_options.h"
 
 namespace fallout {
 
@@ -146,20 +148,31 @@ DBase* dbaseOpen(const char* filePath)
 
         entry->path[pathLength] = '\0';
 
-        if (fread(&(entry->compressed), sizeof(entry->compressed), 1, stream) != 1) {
-            break;
-        }
+        if (o3dsAlpha7FastLoad()) {
+            // The on-disk tail is packed: one flag, three 32-bit native-endian
+            // fields. Do not read into the padded DBaseEntry structure.
+            unsigned char tail[1 + 3 * sizeof(int)];
+            if (fread(tail, 1, sizeof(tail), stream) != sizeof(tail)) break;
+            entry->compressed = tail[0];
+            memcpy(&entry->uncompressedSize, tail + 1, sizeof(int));
+            memcpy(&entry->dataSize, tail + 1 + sizeof(int), sizeof(int));
+            memcpy(&entry->dataOffset, tail + 1 + 2 * sizeof(int), sizeof(int));
+        } else {
+            if (fread(&(entry->compressed), sizeof(entry->compressed), 1, stream) != 1) {
+                break;
+            }
 
-        if (fread(&(entry->uncompressedSize), sizeof(entry->uncompressedSize), 1, stream) != 1) {
-            break;
-        }
+            if (fread(&(entry->uncompressedSize), sizeof(entry->uncompressedSize), 1, stream) != 1) {
+                break;
+            }
 
-        if (fread(&(entry->dataSize), sizeof(entry->dataSize), 1, stream) != 1) {
-            break;
-        }
+            if (fread(&(entry->dataSize), sizeof(entry->dataSize), 1, stream) != 1) {
+                break;
+            }
 
-        if (fread(&(entry->dataOffset), sizeof(entry->dataOffset), 1, stream) != 1) {
-            break;
+            if (fread(&(entry->dataOffset), sizeof(entry->dataOffset), 1, stream) != 1) {
+                break;
+            }
         }
     }
 
@@ -297,6 +310,8 @@ int dfileClose(DFile* stream)
     if (stream->decompressionBuffer != nullptr) {
         free(stream->decompressionBuffer);
     }
+
+    free(stream->outputBuffer);
 
     if (stream->stream != nullptr) {
         // Return only healthy read-only streams. A subsequent open always seeks
@@ -642,6 +657,8 @@ int dfileSeek(DFile* stream, long offset, int origin)
     }
 
     stream->position = 0;
+    stream->outputBegin = stream->outputEnd = 0;
+    stream->outputFinished = false;
     stream->compressedBytesRead = 0;
     stream->flags &= ~(DFILE_HAS_UNGETC | DFILE_HAS_COMPRESSED_UNGETC | DFILE_EOF);
 
@@ -724,6 +741,10 @@ static DFile* dfileOpenInternal(DBase* dbase, const char* filePath, const char* 
             dfile->stream = nullptr;
         }
 
+        free(dfile->outputBuffer);
+        dfile->outputBuffer = nullptr;
+        dfile->outputCapacity = dfile->outputBegin = dfile->outputEnd = 0;
+        dfile->outputAttempted = dfile->outputFinished = false;
         dfile->compressedBytesRead = 0;
         dfile->position = 0;
         dfile->flags = 0;
@@ -761,10 +782,22 @@ static DFile* dfileOpenInternal(DBase* dbase, const char* filePath, const char* 
                 goto err;
             }
 
-            dfile->decompressionBuffer = (unsigned char*)malloc(DFILE_DECOMPRESSION_BUFFER_SIZE);
+            // Use a bounded compressed-input window; small records retain
+            // the original 1 KiB allocation. A failed large allocation falls
+            // back to the original path, including on memory-limited O3DS.
+            size_t capacity = DFILE_DECOMPRESSION_BUFFER_SIZE;
+            if (o3dsAlpha7FastLoad() && entry->dataSize > DFILE_DECOMPRESSION_BUFFER_SIZE) {
+                capacity = std::min(32 * 1024, entry->dataSize);
+            }
+            dfile->decompressionBuffer = (unsigned char*)malloc(capacity);
+            if (dfile->decompressionBuffer == nullptr && capacity > DFILE_DECOMPRESSION_BUFFER_SIZE) {
+                capacity = DFILE_DECOMPRESSION_BUFFER_SIZE;
+                dfile->decompressionBuffer = (unsigned char*)malloc(capacity);
+            }
             if (dfile->decompressionBuffer == nullptr) {
                 goto err;
             }
+            dfile->decompressionBufferCapacity = capacity;
         }
 
         dfile->decompressionStream->zalloc = Z_NULL;
@@ -788,6 +821,7 @@ static DFile* dfileOpenInternal(DBase* dbase, const char* filePath, const char* 
         if (dfile->decompressionBuffer != nullptr) {
             free(dfile->decompressionBuffer);
             dfile->decompressionBuffer = nullptr;
+            dfile->decompressionBufferCapacity = 0;
         }
     }
 
@@ -862,6 +896,38 @@ static int dfileReadCharInternal(DFile* stream)
     return ch;
 }
 
+// Produce raw bytes without advancing the public cursor. Only used by the
+// Alpha 8 read-ahead path; the previous inflater path remains a fallback.
+static size_t dfileInflateAhead(DFile* stream, unsigned char* out, size_t size)
+{
+    if (stream->outputFinished || size == 0) return 0;
+    z_streamp z = stream->decompressionStream;
+    z->next_out = out;
+    z->avail_out = static_cast<uInt>(size);
+    while (z->avail_out != 0) {
+        if (z->avail_in == 0) {
+            int remaining = stream->entry->dataSize - stream->compressedBytesRead;
+            if (remaining > 0) {
+                size_t n = std::min(stream->decompressionBufferCapacity, static_cast<size_t>(remaining));
+                if (fread(stream->decompressionBuffer, 1, n, stream->stream) != n) {
+                    stream->outputFinished = true;
+                    break;
+                }
+                z->next_in = stream->decompressionBuffer;
+                z->avail_in = static_cast<uInt>(n);
+                stream->compressedBytesRead += static_cast<int>(n);
+            }
+        }
+        uInt beforeIn = z->avail_in, beforeOut = z->avail_out;
+        int rc = inflate(z, Z_NO_FLUSH);
+        if (rc != Z_OK || (z->avail_in == beforeIn && z->avail_out == beforeOut)) {
+            stream->outputFinished = true;
+            break;
+        }
+    }
+    return size - z->avail_out;
+}
+
 // 0x4E6078
 static bool dfileReadCompressed(DFile* stream, void* ptr, size_t size)
 {
@@ -883,6 +949,43 @@ static bool dfileReadCompressed(DFile* stream, void* ptr, size_t size)
         }
     }
 
+    if (o3dsAlpha8FastLoad() && !stream->outputAttempted && size <= 512
+        && stream->entry->uncompressedSize - stream->position > static_cast<long>(size)) {
+        stream->outputAttempted = true;
+        stream->outputCapacity = std::min<long>(4096, stream->entry->uncompressedSize - stream->position);
+        stream->outputBuffer = (unsigned char*)malloc(stream->outputCapacity);
+    }
+    if (stream->outputBuffer != nullptr) {
+        if (stream->position < 0 || stream->position > stream->entry->uncompressedSize
+            || size > static_cast<size_t>(stream->entry->uncompressedSize - stream->position)) return false;
+        unsigned char* dst = static_cast<unsigned char*>(ptr);
+        size_t left = size;
+        while (left != 0) {
+            size_t available = stream->outputEnd - stream->outputBegin;
+            if (available != 0) {
+                size_t n = std::min(left, available);
+                memcpy(dst, stream->outputBuffer + stream->outputBegin, n);
+                stream->outputBegin += n;
+                dst += n;
+                left -= n;
+            } else if (left >= stream->outputCapacity) {
+                // Preserve direct decoding for large reads, bounded for zlib.
+                size_t n = std::min<size_t>(left, 1024 * 1024);
+                if (dfileInflateAhead(stream, dst, n) != n) return false;
+                dst += n;
+                left -= n;
+            } else {
+                size_t remaining = static_cast<size_t>(stream->entry->uncompressedSize - stream->position) - (size - left);
+                size_t n = std::min(stream->outputCapacity, remaining);
+                stream->outputBegin = 0;
+                stream->outputEnd = dfileInflateAhead(stream, stream->outputBuffer, n);
+                if (stream->outputEnd == 0) return false;
+            }
+        }
+        stream->position += size;
+        return true;
+    }
+
     stream->decompressionStream->next_out = (Bytef*)ptr;
     stream->decompressionStream->avail_out = size;
 
@@ -894,9 +997,10 @@ static bool dfileReadCompressed(DFile* stream, void* ptr, size_t size)
 
         if (stream->decompressionStream->avail_in == 0) {
             // No more unprocessed data, request next chunk.
-            size_t bytesToRead = std::min(DFILE_DECOMPRESSION_BUFFER_SIZE, stream->entry->dataSize - stream->compressedBytesRead);
-
-            if (fread(stream->decompressionBuffer, bytesToRead, 1, stream->stream) != 1) {
+            const int remaining = stream->entry->dataSize - stream->compressedBytesRead;
+            if (remaining <= 0) break;
+            size_t bytesToRead = std::min(stream->decompressionBufferCapacity, static_cast<size_t>(remaining));
+            if (bytesToRead == 0 || fread(stream->decompressionBuffer, bytesToRead, 1, stream->stream) != 1) {
                 break;
             }
 

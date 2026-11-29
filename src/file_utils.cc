@@ -11,6 +11,7 @@
 #include <unistd.h>
 #endif
 #include "o3ds_v8_options.h"
+#include "o3ds_alpha4_options.h"
 #include <string.h>
 #include <zlib.h>
 
@@ -51,7 +52,9 @@ static int restoreFileFast(const char* source, const char* destination, unsigned
     // zlib's transparent read mode also copies ordinary uncompressed files.
     gzFile in = compat_gzopen(source, "rb");
     if (!in) return -1;
-    gzbuffer(in, snapshot ? 4096 : 32 * 1024);
+    // Bulk map restore reads use a larger compressed input window. Keep
+    // prototype reads small and retain the previous settings in compat mode.
+    gzbuffer(in, snapshot ? 4096 : (o3dsAlpha4FastLoad() ? 64 * 1024 : 32 * 1024));
     FILE* out = compat_fopen(destination, "wb");
     if (!out) { gzclose(in); return -1; }
     setvbuf(out, nullptr, _IOFBF, snapshot ? 4096 : 64 * 1024);

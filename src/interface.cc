@@ -1,6 +1,7 @@
 #include "interface.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "animation.h"
@@ -1263,6 +1264,30 @@ int interfaceCycleItemAction()
 
     return 0;
 }
+
+#ifdef __3DS__
+void ctrCombatReload() {
+    if(!ctrCombatPlayerTurn()||gInterfaceBarWindow==-1)return;
+    auto& state=gInterfaceItemStates[gInterfaceCurrentHand];
+    if(!state.isWeapon || !state.item || ammoGetCapacity(state.item)<=ammoGetQuantity(state.item))return;
+    const int old=state.action;
+    state.action=INTERFACE_ITEM_ACTION_RELOAD;
+    interfaceBarRefreshMainAction();
+    _intface_use_item(); // original reload, AP deduction, ammo validation and sound
+    if(state.action==INTERFACE_ITEM_ACTION_RELOAD){state.action=old;interfaceBarRefreshMainAction();}
+}
+void ctrCombatAim() {
+    if(!ctrCombatPlayerTurn()||gInterfaceBarWindow==-1)return;
+    auto& state=gInterfaceItemStates[gInterfaceCurrentHand];
+    if(!state.isWeapon)return;
+    const bool secondary=state.action==INTERFACE_ITEM_ACTION_SECONDARY||state.action==INTERFACE_ITEM_ACTION_SECONDARY_AIMING;
+    const int mode=secondary?state.secondaryHitMode:state.primaryHitMode;
+    if(!critterCanAim(gDude,mode))return;
+    state.action=secondary?INTERFACE_ITEM_ACTION_SECONDARY_AIMING:INTERFACE_ITEM_ACTION_PRIMARY_AIMING;
+    interfaceBarRefreshMainAction();
+    _intface_use_item(); // only arms the targeting cursor; never attacks
+}
+#endif
 
 // 0x45F5EC
 void _intface_use_item()

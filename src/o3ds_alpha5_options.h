@@ -1,0 +1,20 @@
+#ifndef FALLOUT_O3DS_ALPHA5_OPTIONS_H
+#define FALLOUT_O3DS_ALPHA5_OPTIONS_H
+#include "o3ds_alpha4_options.h"
+namespace fallout {
+inline bool o3dsAlpha5FastLoad() {
+#if defined(__3DS__)
+    static const bool enabled = []() {
+        FILE* f = fopen("sdmc:/3ds/fallout2/o3ds-alpha5-compat.flag", "rb");
+        if (!f) return true;
+        fclose(f); return false;
+    }();
+    return enabled && o3dsAlpha4FastLoad();
+#elif defined(O3DS_TEST_ALPHA5)
+    return true;
+#else
+    return false;
+#endif
+}
+}
+#endif

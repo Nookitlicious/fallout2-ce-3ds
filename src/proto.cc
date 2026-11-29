@@ -3,6 +3,11 @@
 #include "o3ds_v8_options.h"
 #include "o3ds_v101_options.h"
 #include "o3ds_party_snapshot.h"
+#include "o3ds_alpha5_options.h"
+#include "o3ds_alpha8_options.h"
+#ifdef __3DS__
+#include "platform/ctr/ctr_mod_profiles.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -202,34 +207,49 @@ void proto_make_path(char* path, int pid)
 static O3dsProtoIndex protoNameIndices[6];
 static O3dsPartySnapshots partySnapshots;
 void protoClearPartySnapshots() { partySnapshots.clear(); }
-static bool partySnapshotPath(int pid, const char* filename, char* path, size_t capacity) {
+static bool partySnapshotPath(int pid, const char* filename, char* path, size_t capacity, bool deferOnly = false) {
     if (!o3dsV8FastIo() || PID_TYPE(pid) != OBJ_TYPE_CRITTER || _cd_path_base[0] != 0 || !filename || !*filename || strpbrk(filename, "\\/:") || strcmp(filename, ".") == 0 || strcmp(filename, "..") == 0) return false;
     int n = snprintf(path, capacity, "proto\\critters\\%s", filename);
-    return n >= 0 && static_cast<size_t>(n) < capacity
-        && settings.system.master_patches_path.size() + static_cast<size_t>(n) + 2 <= COMPAT_MAX_PATH
-        && xfilePrimaryLoosePath(path, settings.system.master_patches_path.c_str());
+    if (n < 0 || static_cast<size_t>(n) >= capacity
+        || settings.system.master_patches_path.size() + static_cast<size_t>(n) + 2 > COMPAT_MAX_PATH) return false;
+    const char* directory = settings.system.master_patches_path.c_str();
+    if (xfilePrimaryLoosePath(path, directory)) return true;
+#ifdef __3DS__
+    // A shadowed vanilla record may still be deferred as a private working
+    // file. Never read it in place of a higher-priority archive. Materialize
+    // before the original lookup or any save needing the physical file.
+    if (deferOnly && o3dsAlpha5FastLoad() && !ctrModProfileActive()
+        && compat_stricmp(directory, "data") == 0
+        && xfileFirstLooseDirectory(directory)) return true;
+#else
+    (void)deferOnly;
+#endif
+    return false;
 }
 void protoRememberRestored(int pid, const char* filename, const unsigned char* bytes, size_t size) {
     partySnapshots.forget(pid);
     char path[COMPAT_MAX_PATH];
     if (partySnapshotPath(pid, filename, path, sizeof(path))) partySnapshots.remember(pid, path, bytes, size);
 }
-// Only defer the stock game's canonical, highest-priority loose critter paths.
+// Only defer canonical critter paths. Alpha 5 also permits shadowed vanilla
+// working files, without changing archive precedence.
 // The original saved slot remains the permanent source; this table represents
 // the private working copy until it is first used or an explicit save needs it.
 bool protoCanDeferRestored(int pid, const char* filename) {
     char path[COMPAT_MAX_PATH];
     return o3dsV101DeferredProtos()
-        && settings.system.master_patches_path == "data"
-        && settings.system.critter_patches_path == "data"
+        && (settings.system.master_patches_path == "data"
+            || (o3dsAlpha5FastLoad() && compat_stricmp(settings.system.master_patches_path.c_str(), "data") == 0))
+        && (settings.system.critter_patches_path == "data"
+            || (o3dsAlpha5FastLoad() && compat_stricmp(settings.system.critter_patches_path.c_str(), "data") == 0))
         && filename && strlen(filename) == 12 && compat_stricmp(filename + 8, ".pro") == 0
         && filename[0] >= '0' && filename[0] <= '9'
         && strspn(filename, "0123456789") == 8
-        && partySnapshotPath(pid, filename, path, sizeof(path));
+        && partySnapshotPath(pid, filename, path, sizeof(path), true);
 }
 bool protoDeferRestored(int pid, const char* filename, const unsigned char* bytes, size_t size) {
     char path[COMPAT_MAX_PATH];
-    if (!protoCanDeferRestored(pid, filename) || !partySnapshotPath(pid, filename, path, sizeof(path))) return false;
+    if (!protoCanDeferRestored(pid, filename) || !partySnapshotPath(pid, filename, path, sizeof(path), true)) return false;
     return partySnapshots.remember(pid, path, bytes, size, true);
 }
 int protoMaterializePending(int pid) {
@@ -594,8 +614,11 @@ static int objectCritterCombatDataWrite(CritterCombatData* data, File* stream)
 int objectDataRead(Object* obj, File* stream)
 {
     Proto* proto;
-    int header[4];
-    if (fileReadInt32List(stream, header, 4) == -1) return -1;
+    // Critter records contain 14 consecutive words. No prototype lookup or
+    // variable-length field separates the header and combat/health data.
+    bool batchCritter = PID_TYPE(obj->pid) == OBJ_TYPE_CRITTER && o3dsAlpha8FastLoad();
+    int header[14];
+    if (fileReadInt32List(stream, header, batchCritter ? 14 : 4) == -1) return -1;
     Inventory* inventory = &(obj->data.inventory);
     inventory->length = header[0];
     inventory->capacity = header[1];
@@ -603,8 +626,9 @@ int objectDataRead(Object* obj, File* stream)
     if (PID_TYPE(obj->pid) == OBJ_TYPE_CRITTER) {
         obj->data.critter.field_0 = header[3];
         // Combat state and health are ten consecutive big-endian words.
-        int words[10];
-        if (fileReadInt32List(stream, words, 10) == -1) return -1;
+        int separate[10];
+        int* words = batchCritter ? header + 4 : separate;
+        if (!batchCritter && fileReadInt32List(stream, words, 10) == -1) return -1;
         CritterCombatData& combat = obj->data.critter.combat;
         combat.damageLastTurn = words[0];
         combat.maneuver = words[1];
@@ -2028,6 +2052,20 @@ int _proto_save_pid(int pid)
 // 0x4A1C3C
 static int _proto_load_pid(int pid, Proto** protoPtr)
 {
+    if (o3dsAlpha5FastLoad() && PID_TYPE(pid) == OBJ_TYPE_CRITTER) {
+        const char* pending = partySnapshots.pendingPath(pid);
+        // Read directly from the validated restored record only while the
+        // exact loose path would still win the archive lookup. Writes and
+        // manual saves continue to materialize through the existing code.
+        if (pending && xfilePrimaryLoosePath(pending, settings.system.master_patches_path.c_str())) {
+            CritterProto decoded;
+            if (o3dsDecodeCritter(pid, partySnapshots.find(pid, pending), O3DS_CRITTER_PROTO_BYTES, decoded)) {
+                if (_proto_find_free_subnode(OBJ_TYPE_CRITTER, protoPtr) == -1) return -1;
+                (*protoPtr)->critter = decoded;
+                return 0;
+            }
+        }
+    }
     if (protoMaterializePending(pid) == -1) { *protoPtr = nullptr; return -1; }
     char path[COMPAT_MAX_PATH];
     proto_make_path(path, pid);

@@ -22,6 +22,11 @@ void mainMenuWindowHide(bool animate);
 void mainMenuWindowUnhide(bool animate);
 int _main_menu_is_enabled();
 int mainMenuWindowHandleEvents();
+#ifdef __3DS__
+// A completed touchscreen tap targets the menu row directly, without relying
+// on an earlier cursor hover or synthetic mouse release.
+void mainMenuWindowTap(int x, int y);
+#endif
 
 } // namespace fallout
 

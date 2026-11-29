@@ -40,6 +40,18 @@ constexpr int TopDstH = 240;
 
 constexpr int rowY(int row) { return RowY + row * RowStep; }
 
+// The initial pointer belongs in an inactive margin, not on INTRO.
+constexpr int IdleCursorX = RowX / 2;
+constexpr int IdleCursorY = RowY + RowHeight / 2;
+constexpr int rowAt(int x, int y) {
+    if (x < RowX || x >= RowX + RowWidth) return -1;
+    for (int row = 0; row < RowCount; ++row) {
+        if (y >= rowY(row) && y < rowY(row) + RowHeight) return row;
+    }
+    return -1;
+}
+static_assert(rowAt(IdleCursorX, IdleCursorY) == -1);
+
 // Match the bottom texture's inverse mapping. Outside the panel, use a
 // harmless point in the original framebuffer, not the previous touch.
 inline void mapTouch(int x, int y, int* outX, int* outY)
