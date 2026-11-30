@@ -12,6 +12,7 @@
 ; Outputs
 .out outpos position
 .out outtc0 texcoord0
+.out outtc1 texcoord1
 
 ; Inputs (defined as aliases for convenience)
 .alias inpos v0
@@ -31,6 +32,7 @@
 	dp4 outpos.w, projection[3], r0
 
  	mov outtc0, intex
+	mov outtc1, intex
 
 	end
 .end

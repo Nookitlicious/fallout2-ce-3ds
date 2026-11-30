@@ -28,6 +28,7 @@
 #include "platform/ctr/ctr_gfx.h"
 #include "platform/ctr/ctr_original_menu.h"
 #include "platform/ctr/ctr_input.h"
+#include "platform/ctr/ctr_update_state.h"
 #endif
 
 namespace fallout {
@@ -422,6 +423,7 @@ int mainMenuWindowHandleEvents()
     bool oldCursorIsHidden = cursorIsHidden();
 #ifdef __3DS__
     // Do not carry a movie skip, held stylus, or mouse release into INTRO.
+    ctr_update::startStartupCheck();
     ctr_input_reset_modal_input();
     mouseHideCursor();
     _mouse_set_position(ctr_menu::IdleCursorX, ctr_menu::IdleCursorY);
@@ -443,6 +445,7 @@ int mainMenuWindowHandleEvents()
 
         int keyCode = inputGetInput();
 #ifdef __3DS__
+        ctr_update::pollCheck();
         if (_game_user_wants_to_quit == 3) { rc = MAIN_MENU_EXIT; break; }
 #endif
 

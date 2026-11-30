@@ -314,8 +314,9 @@ void ctr_input_get_touch(int *newX, int *newY)
                 input_touch_to_texture(DISPLAY_CHAR_EDIT_SEX,
                         ctr_input.frame.touchX, ctr_input.frame.touchY, newX, newY);
             break;
+        case DISPLAY_DIALOG:
         case DISPLAY_DIALOG_REVIEW:
-            // Inert corner outside all three review buttons.
+            // Inert corner outside dialogue response and review buttons.
             *newX = 0; *newY = 0;
             input_touch_to_texture(ctr_rectMap.active, ctr_input.frame.touchX, ctr_input.frame.touchY, newX, newY);
             break;
@@ -772,8 +773,15 @@ void input_frame_buttons(int *delta_x, int *delta_y, int *buttons,
         const bool panLeft = pan.left;
         const bool panRight = pan.right;
         if (ctr_rectMap.active == DISPLAY_DIALOG_REVIEW) {
+            circlePosition stick{}; hidCircleRead(&stick);
+            static int direction=0; static unsigned lastScroll=0;
+            const int next=stick.dy>35?-1:stick.dy<-35?1:0;
+            const unsigned now=getTicks();
             if (KEY_PRESS(KEY_DUP)) enqueueInputEvent(KEY_ARROW_UP);
-            if (KEY_PRESS(KEY_DDOWN)) enqueueInputEvent(KEY_ARROW_DOWN);
+            else if (KEY_PRESS(KEY_DDOWN)) enqueueInputEvent(KEY_ARROW_DOWN);
+            else if(next&&(next!=direction||now-lastScroll>=150)) {enqueueInputEvent(next<0?KEY_ARROW_UP:KEY_ARROW_DOWN);lastScroll=now;}
+            direction=next;
+            *delta_x=0; *delta_y=0;
             if (KEY_PRESS(KEY_B)) enqueueInputEvent(KEY_ESCAPE);
             oldpad = ctr_input.frame.kHeld;
             return;

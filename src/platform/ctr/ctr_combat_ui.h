@@ -5,14 +5,23 @@ namespace fallout::ctr_combat_ui {
 constexpr int Reload=2140,Aim=2141;
 // Visual-only CRT layout. The original combat hit rectangles are unchanged.
 inline constexpr int MonitorWidth=196,MonitorHeight=78;
-inline constexpr int MonitorLeft=9,MonitorRight=9,MonitorTop=12,MonitorBottom=11;
+// Resample the actual live message bezel, not a guessed FRM crop.
+// Keep the original glass bounds and reserve the bottom strip for buttons.
+inline constexpr int MonitorLeft=19,MonitorRight=13,MonitorTop=14,MonitorBottom=9;
 struct MonitorCrop {int x,y,w,h,l,r,t,b;};
-inline constexpr MonitorCrop PipMonitorCrop{240,20,400,460,14,12,26,24};
 inline constexpr MonitorCrop LogMonitorCrop{0,0,206,100,23,16,24,16};
 inline constexpr bool monitorInterior(int x,int y){
     return x>=MonitorLeft&&x<MonitorWidth-MonitorRight&&y>=MonitorTop&&y<MonitorHeight-MonitorBottom;
 }
-inline constexpr int ReadoutX=15,ReadoutY=16,ReadoutWidth=166,ReadoutBottom=64;
+inline constexpr int ReadoutX=24,ReadoutY=17,ReadoutWidth=151,ReadoutBottom=66;
+inline constexpr int ShortReadoutWidth=112;
+inline constexpr int ReticleX=159,ReticleY=55,ReticleRadius=12;
+inline constexpr bool reticlePixel(int x,int y){
+    const int dx=x-ReticleX,dy=y-ReticleY;
+    const int ax=dx<0?-dx:dx,ay=dy<0?-dy:dy,d=dx*dx+dy*dy;
+    return (d>=62&&d<=90)||((dx==0&&ay>=7&&ay<=ReticleRadius)||
+        (dy==0&&ax>=7&&ax<=ReticleRadius))||(dx==0&&dy==0);
+}
 
 constexpr int LeftWidth=168,RightX=338,RightWidth=166,SourceHeight=256,ChoiceHeight=216;
 // The original called-shot rows start at source y=32,98,161,226.

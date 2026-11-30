@@ -822,11 +822,12 @@ static void inventoryTopInfo(Object* item)
     if(item){
         if(const char* n=objectGetName(item))name=n;
         if(const char* d=objectGetDescription(item);d&&*d&&strcmp(d,"None")!=0)desc=d;else desc="No description available.";
-        artRender(itemGetInventoryFid(item),buf+54*Width+19,110,69,Width);
-        char line[64];int row=149;
+        artRender(itemGetInventoryFid(item),buf+55*Width+20,108,67,Width);
+        char line[64];int row=163;
+        text("ITEM STATS",20,149,108,100,ivory);
+        bufferDrawLine(buf,Width,20,160,128,160,metal);
         auto stat=[&](const char* str){
-            text(str,19,row,110,100,green);row+=17;
-            if(row<217)bufferDrawLine(buf,Width,19,row-3,128,row-3,metal);
+            text(ellipsize(str,108,measure),20,row,108,100,green);row+=14;
         };
         if(itemGetType(item)==ITEM_TYPE_WEAPON){
             int lo=0,hi=0;if(weaponGetDamageMinMax(item,&lo,&hi)==0){snprintf(line,sizeof(line),"Damage: %d-%d",lo,hi);stat(line);}
@@ -836,20 +837,22 @@ static void inventoryTopInfo(Object* item)
         snprintf(line,sizeof(line),"Value: %d",itemGetCost(item));stat(line);
     }
     int titleScale=160;
-    while(titleScale>100&&measure(name)*titleScale>34400)titleScale-=10;
+    while(titleScale>100&&measure(name)*titleScale>34000)titleScale-=10;
     const int titleHeight=(fh*titleScale+99)/100;
-    text(name,20,6+std::max(7,(32-titleHeight)/2),344,titleScale,ivory);
+    const auto title=ellipsize(name,340*100/titleScale,measure);
+    text(title,22,6+std::max(7,(32-titleHeight)/2),340,titleScale,ivory);
     int scale=150,lineHeight=0;std::vector<std::string> lines;
     for(;;){
-        lines=wrap(desc,205*100/scale,measure);
-        lineHeight=std::max(1,(fh*scale+99)/100+2);
-        if(lines.size()*lineHeight<=162||scale==100)break;
+        lines=wrap(desc,197*100/scale,measure);
+        lineHeight=std::max(1,(fh*scale+99)/100+3);
+        if(lines.size()*lineHeight<=160||scale==100)break;
         scale-=10;
     }
-    const int count=162/lineHeight;
+    const int count=160/lineHeight;
     for(int i=0;i<count&&i<int(lines.size());++i){
-        if(i==count-1&&int(lines.size())>count){text("...",159,57+i*lineHeight,205,scale,green);break;}
-        text(lines[i],159,57+i*lineHeight,205,scale,green);
+        const auto line=i==count-1&&int(lines.size())>count
+            ?ellipsize(lines[i],197*100/scale,measure,true):lines[i];
+        text(line,163,58+i*lineHeight,197,scale,green);
     }
     fontSetCurrent(old);ready=true;dirty=true;
 }
@@ -3923,7 +3926,7 @@ static int inventoryWaitTouchGesture() {
     return 0;
 }
 // Returns action index, -1 for dismiss, -2 for a drag from the selected item.
-static int inventoryPersistentActions(int code,int type,const int* items,int count) {
+static int inventoryPersistentActions(int code,int type,Object* item,const int* items,int count) {
     const auto& desc=gInventoryWindowDescriptions[type];
     const int pitch=desc.width,height=desc.height;
     Rect slot=inventoryTouchSlotRect(code,type);
@@ -3945,16 +3948,63 @@ static int inventoryPersistentActions(int code,int type,const int* items,int cou
     blitBufferToBuffer(buf+slot.top*pitch+slot.left,sw,sh,pitch,oldSlot.data(),sw);
     blitBufferToBuffer(buf+top*pitch+left,w,h,pitch,oldPopup.data(),w);
     const int green=_colorTable[992];
-    bufferDrawRect(buf,pitch,slot.left,slot.top,slot.right,slot.bottom,green);
-    bufferFill(buf+top*pitch+left,w,h,pitch,_colorTable[0]);
-    bufferDrawRect(buf,pitch,pop.left,pop.top,pop.right,pop.bottom,green);
-    for(int i=0;i<count;++i) {
-        const int ix=left+(w-icons[i].getWidth())/2,iy=top+1+i*rowH+(rowH-icons[i].getHeight())/2;
-        blitBufferToBufferTrans(icons[i].getData(),icons[i].getWidth(),icons[i].getHeight(),icons[i].getWidth(),buf+iy*pitch+ix,pitch);
+    // Recreate the sprite at its actual inventory size to obtain a transparent
+    // mask. Two-handed equipment can straddle slots; use inset corner marks
+    // for equipment rather than incorrectly outlining a split sprite.
+    bool outlined=false;
+    if(item&&!(type==INVENTORY_WINDOW_TYPE_NORMAL&&code>=1006)) {
+        std::vector<unsigned char> mask(sw*sh,0);
+        const int pad=INVENTORY_SLOT_PADDING;
+        // The original left trade column uses its Y constant for X padding.
+        const int ox=type==INVENTORY_WINDOW_TYPE_TRADE&&code<2000
+            ? INVENTORY_TRADE_LEFT_SCROLLER_X_PAD-slot.left:pad;
+        if(ox>=0&&ox+INVENTORY_SLOT_WIDTH_PAD<=sw&&pad+INVENTORY_SLOT_HEIGHT_PAD<=sh) {
+            artRender(itemGetInventoryFid(item),mask.data()+pad*sw+ox,
+                INVENTORY_SLOT_WIDTH_PAD,INVENTORY_SLOT_HEIGHT_PAD,sw);
+            for(int y=0;y<sh;++y)for(int x=0;x<sw;++x) {
+                if(ctr_inventory_tap::outlinePixel(mask.data(),sw,sh,x,y)) {
+                    buf[(slot.top+y)*pitch+slot.left+x]=green;outlined=true;
+                }
+            }
+        }
     }
+    if(!outlined) {
+        // Subtle corner brackets, not a solid rectangle over the item.
+        const int l=slot.left+1,r=slot.right-1,t=slot.top+1,b=slot.bottom-1;
+        for(int x:{l,r})for(int y:{t,b}) {
+            bufferDrawLine(buf,pitch,x,y,x+(x==l?7:-7),y,green);
+            bufferDrawLine(buf,pitch,x,y,x,y+(y==t?7:-7),green);
+        }
+    }
+    const int dark=_colorTable[(5<<10)|(5<<5)|4];
+    const int metal=_colorTable[(12<<10)|(11<<5)|9];
+    const int light=_colorTable[(24<<10)|(22<<5)|18];
+    FrmImage casing;
+    casing.lock(buildFid(OBJ_TYPE_INTERFACE,220,0,0,0));
+    // Original controls-menu metal; use a small repeating interior crop
+    // without stretching its borders or shipping new artwork.
+    auto drawPopup=[&](int pressed) {
+        bufferFill(buf+top*pitch+left,w,h,pitch,dark);
+        if(casing.isLocked()&&casing.getWidth()>=32&&casing.getHeight()>=32) {
+            const int sx=casing.getWidth()/2-8,sy=casing.getHeight()/2-8;
+            for(int y=1;y<h-1;++y)for(int x=1;x<w-1;++x)
+                buf[(top+y)*pitch+left+x]=casing.getData()[(sy+y%16)*casing.getWidth()+sx+x%16];
+        }
+        bufferDrawRect(buf,pitch,pop.left,pop.top,pop.right,pop.bottom,metal);
+        for(int i=0;i<count;++i) {
+            const int rowTop=top+1+i*rowH;
+            bufferFill(buf+(rowTop+1)*pitch+left+3,w-6,rowH-2,pitch,dark);
+            bufferDrawRect(buf,pitch,left+2,rowTop,left+w-3,rowTop+rowH-1,i==pressed?green:metal);
+            if(i!=pressed)bufferDrawLine(buf,pitch,left+3,rowTop,left+w-4,rowTop,light);
+            const int ix=left+(w-icons[i].getWidth())/2,iy=rowTop+(rowH-icons[i].getHeight())/2;
+            blitBufferToBufferTrans(icons[i].getData(),icons[i].getWidth(),icons[i].getHeight(),icons[i].getWidth(),buf+iy*pitch+ix,pitch);
+        }
+    };
+    drawPopup(-1);
     windowRefreshRect(gInventoryWindow,&slot);windowRefreshRect(gInventoryWindow,&pop);
     int result=-1;
     ctr_inventory_tap::Selection selection;
+    int lastPressed=-1;
     for(;;) {
         sharedFpsLimiter.mark();
         const int k=inputGetInput();
@@ -3965,6 +4015,10 @@ static int inventoryPersistentActions(int code,int type,const int* items,int cou
         const int hit=ctr_inventory_tap::hit(layout,x,y,rowH,count);
         result=selection.update(ctrInventoryStylusPressed(),held,hit,touchInRect(slot,x,y),ctr_input.frame.touchX,ctr_input.frame.touchY);
         if(result!=-3)break;
+        const int pressed=held&&hit==selection.pressed?hit:-1;
+        if(pressed!=lastPressed) {
+            drawPopup(pressed);windowRefreshRect(gInventoryWindow,&pop);lastPressed=pressed;
+        }
         if(event&MOUSE_EVENT_RIGHT_BUTTON_DOWN)break;
         renderPresent();sharedFpsLimiter.throttle();
     }
@@ -4111,7 +4165,7 @@ static bool inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType,
     int menuItemIndex=0;
 #ifdef __3DS__
     if(persistent) {
-        menuItemIndex=inventoryPersistentActions(keyCode,inventoryWindowType,actionMenuItems,actionMenuItemsLength);
+        menuItemIndex=inventoryPersistentActions(keyCode,inventoryWindowType,item,actionMenuItems,actionMenuItemsLength);
         if(menuItemIndex==-2){inventorySetCursor(INVENTORY_WINDOW_CURSOR_HAND);return false;}
         if(menuItemIndex<0)return true;
     } else

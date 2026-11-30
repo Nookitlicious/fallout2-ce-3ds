@@ -48,7 +48,9 @@ APP_PRODUCT_CODE    := CTR-P-FALLOUT2
 APP_UNIQUE_ID       := 0xDA3A5
 APP_VERSION_MAJOR := 3
 APP_VERSION_MINOR := 0
-APP_VERSION_MICRO := 1
+APP_VERSION_MICRO := 3
+UPDATE_BUILD ?= 30112
+UPDATE_LAN_TEST ?= 0
 
 APP_RSF             := $(TOPDIR)/os/ctr/template.rsf
 APP_ICON            := $(TOPDIR)/os/ctr/icon.png
@@ -70,7 +72,7 @@ CFLAGS	:=	-g -Wall -mword-relocations \
 			-fomit-frame-pointer -ffunction-sections \
 			$(ARCH)
 
-CFLAGS	+=	$(INCLUDE) -D__3DS__ -DSDL_MAIN_HANDLED
+CFLAGS	+=	$(INCLUDE) -D__3DS__ -DSDL_MAIN_HANDLED -DCTR_UPDATE_BUILD=$(UPDATE_BUILD) -DCTR_UPDATE_LAN_TEST=$(UPDATE_LAN_TEST)
 
 CFLAGS += -Ofast -funroll-loops -fno-math-errno -ffast-math
 #CFLAGS	+=	-D_DEBUG -D_DEBUG_OVERLAY -D_DEBUG_LINK
@@ -80,7 +82,7 @@ CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++17
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS = -specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS	:=  -lSDL2 -lcitro2d -lcitro3d -lctru -lm -lz
+LIBS	:=  -lSDL2 -lcitro2d -lcitro3d -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lctru -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
@@ -168,8 +170,12 @@ endif
 .PHONY: all clean 3dslink gdb
 
 #---------------------------------------------------------------------------------
-all: $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
+all: $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES) $(ROMFS)/updater-ca.pem
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile.ctr
+
+$(ROMFS)/updater-ca.pem: os/ctr/updater-ca.pem
+	@mkdir -p $(ROMFS)
+	@cp $< $@
 
 $(BUILD):
 
@@ -236,13 +242,13 @@ endif
 
 all				:	$(OUTPUT).3dsx $(OUTPUT).cia
 
-$(OUTPUT).3dsx	:	$(OUTPUT).elf $(TARGET).smdh
+$(OUTPUT).3dsx	:	$(OUTPUT).elf $(TARGET).smdh $(TOPDIR)/$(ROMFS)/updater-ca.pem
 
 $(OFILES_SOURCES) : $(HFILES)
 
 $(OUTPUT).elf	:	$(OFILES)
 
-$(OUTPUT).cia		:	$(OUTPUT).elf $(TARGET).bnr $(TARGET).smdh
+$(OUTPUT).cia		:	$(OUTPUT).elf $(TARGET).bnr $(TARGET).smdh $(TOPDIR)/$(ROMFS)/updater-ca.pem
 	@$(MAKEROM) -f cia -o $(OUTPUT).cia -DAPP_ENCRYPTED=false $(COMMON_MAKEROM_PARAMS)
 	@echo "built ... $(TARGET).cia"
 

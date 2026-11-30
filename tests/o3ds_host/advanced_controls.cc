@@ -35,11 +35,27 @@ int main() {
         auto pan=ctr_new_controls::panAxis(x,200,dir,cameraStep(p));
         assert(pan.offset>=0&&pan.offset<=200&&pan.cursorShift==pan.offset-x);
     }
-    Values original{25,140,60}; std::FILE* f=std::tmpfile(); assert(f);
+    Values original{25,140,60,true,false,false,false}; std::FILE* f=std::tmpfile(); assert(f);
     assert(writeSettings(f,original)); std::rewind(f); Values loaded; char line[64];
     while(std::fgets(line,sizeof(line),f)) readSetting(loaded,line);
     std::fclose(f); assert(loaded==original);
+    assert(Values{}.achievements&&Values{}.achievementNotifications);
+    readSetting(loaded,"achievement-notifications=7");assert(!loaded.achievementNotifications);
     readSetting(loaded,"unrelated=123"); assert(loaded==original);
     readSetting(loaded,"deadzone=999"); assert(loaded.deadzone==30);
+    for(bool earn:{false,true})for(bool notify:{false,true}){
+        Values v;v.achievements=earn;v.achievementNotifications=notify;
+        std::FILE* file=std::tmpfile();assert(file&&writeSettings(file,v));std::rewind(file);
+        Values restored;while(std::fgets(line,sizeof(line),file))readSetting(restored,line);
+        std::fclose(file);assert(restored==v&&normalize(v)==v);
+    }
+    for(int bits=0;bits<16;++bits){
+        Values v;v.enhancedVisuals=bits&1;v.sharpText=bits&2;v.enhancedContrast=bits&4;v.textureMode=(bits&8)?1:0;
+        std::FILE* file=std::tmpfile();assert(file&&writeSettings(file,v));std::rewind(file);
+        Values restored;while(std::fgets(line,sizeof(line),file))readSetting(restored,line);
+        std::fclose(file);assert(restored==v&&normalize(v)==v);
+        readSetting(restored,"enhanced-visuals=7");assert(restored==v);
+    }
+    assert(!Values{}.enhancedVisuals);
     std::puts("PASS: advanced ranges, slider round trips, touch deadzones, camera bounds, movement threshold and preference round trip");
 }

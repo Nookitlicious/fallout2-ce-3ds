@@ -3,6 +3,7 @@
 #include <cstdio>
 #include "platform/ctr/ctr_rectmap.h"
 #include "platform/ctr/ctr_input.h"
+#include "platform/ctr/ctr_dialogue_layout.h"
 namespace fallout {
 ctr_rectMap_t ctr_rectMap{};
 ctr_input_t ctr_input{};
@@ -16,6 +17,16 @@ void ctr_input_center_mouse() {}
 using namespace fallout;
 int main() {
     ctr_rectmap_init();
+    const auto* response=rectMaps[DISPLAY_DIALOG][0];
+    using namespace ctr_dialogue;
+    assert(response->src_x==Responses.x&&response->src_y==Responses.y);
+    assert(response->src_w==Responses.w&&response->src_h==Responses.h);
+    assert(response->dst_x==ResponsesScreen.x&&240-response->dst_y-response->dst_h==ResponsesScreen.y);
+    assert(response->dst_w==ResponsesScreen.w&&response->dst_h==ResponsesScreen.h);
+    for(int i=1;i<numRectsInMap[DISPLAY_DIALOG];++i){
+        const auto* r=rectMaps[DISPLAY_DIALOG][i];
+        assert(240-r->dst_y-r->dst_h>=ResponsesScreen.y+ResponsesScreen.h);
+    }
     restoreGameplayRectMap(DISPLAY_FULL);
     assert(ctr_rectMap.active == DISPLAY_GUI);
     ctr_input.mode = DISPLAY_MODE_FULL_BOT;

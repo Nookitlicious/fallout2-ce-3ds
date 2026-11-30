@@ -18,6 +18,9 @@
 #include "svga.h"
 #include "text_font.h"
 #include "window_manager.h"
+#ifdef __3DS__
+#include "platform/ctr/ctr_hud_polish.h"
+#endif
 
 namespace fallout {
 
@@ -96,6 +99,9 @@ static unsigned int gDisplayMonitorLastBeepTimestamp;
 
 static std::ofstream gConsoleFileStream;
 static int gConsoleFilePrintCount = 0;
+#ifdef __3DS__
+static bool touchReadoutDirty = true;
+#endif
 
 // 0x431610
 int displayMonitorInit()
@@ -342,6 +348,9 @@ static void display_clear()
 // 0x431A78
 static void displayMonitorRefresh()
 {
+#ifdef __3DS__
+    touchReadoutDirty = true;
+#endif
     if (!gDisplayMonitorInitialized) {
         return;
     }
@@ -377,6 +386,49 @@ static void displayMonitorRefresh()
     windowRefreshRect(gInterfaceBarWindow, &gDisplayMonitorRect);
     fontSetCurrent(oldFont);
 }
+
+#ifdef __3DS__
+const unsigned char* displayMonitorTouchBackground()
+{
+    if (!gDisplayMonitorInitialized || DISPLAY_MONITOR_WIDTH != 167) return nullptr;
+    return gDisplayMonitorBackgroundFrmData;
+}
+
+const unsigned char* displayMonitorTouchReadout()
+{
+    constexpr int width=167,height=60;
+    static unsigned char readout[width*height];
+    if(!gDisplayMonitorInitialized || !gDisplayMonitorBackgroundFrmData ||
+        DISPLAY_MONITOR_WIDTH!=width || _max_disp<=0 || gInterfaceBarWindow<0)return nullptr;
+    const auto* window=windowGetWindow(gInterfaceBarWindow);
+    if(!window || (window->flags&WINDOW_HIDDEN))return nullptr;
+    if(!touchReadoutDirty)return readout;
+    const int old=fontGetCurrent();
+    fontSetCurrent(DISPLAY_MONITOR_FONT);
+    const int line=fontGetLineHeight();
+    int widest=0;
+    for(int i=0;i<_max_disp;++i){
+        const int idx=(_disp_curr+gDisplayMonitorLinesCapacity+i-_max_disp)%gDisplayMonitorLinesCapacity;
+        widest=std::max(widest,fontGetStringWidth(gDisplayMonitorLines[idx]));
+    }
+    const auto l=ctr_hud_polish::layout(width,height,_max_disp,line,widest,1);
+    if(!l.valid){fontSetCurrent(old);return nullptr;}
+    // Dim the original CRT texture before drawing the original antialiased
+    // font, rather than dimming its glyph edges along with the background.
+    for(int i=0;i<width*height;++i){
+        const int rgb=Color2RGB(gDisplayMonitorBackgroundFrmData[i]);
+        const int r=((rgb>>10)&31)/5,g=((rgb>>5)&31)/4,b=(rgb&31)/6;
+        readout[i]=_colorTable[(r<<10)|(g<<5)|b];
+    }
+    for(int i=0;i<_max_disp;++i){
+        const int idx=(_disp_curr+gDisplayMonitorLinesCapacity+i-_max_disp)%gDisplayMonitorLinesCapacity;
+        fontDrawText(readout+(l.y+i*l.step)*width+l.x,gDisplayMonitorLines[idx],l.width,width,_colorTable[992]);
+    }
+    fontSetCurrent(old);
+    touchReadoutDirty=false;
+    return readout;
+}
+#endif
 
 // 0x431B70
 static void displayMonitorScrollUpOnMouseDown(int btn, int keyCode)

@@ -1,6 +1,7 @@
 #include "game_dialog.h"
 
 #include <assert.h>
+#include <cstdlib>
 #include <stdio.h>
 #include <string.h>
 
@@ -45,6 +46,9 @@
 #include "platform/ctr/ctr_rectmap.h"
 #include "platform/ctr/ctr_gfx.h"
 #include "platform/ctr/ctr_mod_profiles.h"
+#include "platform/ctr/ctr_input.h"
+#include "platform/ctr/ctr_dialogue_layout.h"
+#include <vector>
 #endif
 namespace fallout {
 
@@ -60,10 +64,17 @@ namespace fallout {
 #define GAME_DIALOG_REPLY_WINDOW_WIDTH 379
 #define GAME_DIALOG_REPLY_WINDOW_HEIGHT 58
 
+#ifdef __3DS__
+#define GAME_DIALOG_OPTIONS_WINDOW_X ctr_dialogue::Responses.x
+#define GAME_DIALOG_OPTIONS_WINDOW_Y ctr_dialogue::Responses.y
+#define GAME_DIALOG_OPTIONS_WINDOW_WIDTH ctr_dialogue::Responses.w
+#define GAME_DIALOG_OPTIONS_WINDOW_HEIGHT ctr_dialogue::Responses.h
+#else
 #define GAME_DIALOG_OPTIONS_WINDOW_X 127
 #define GAME_DIALOG_OPTIONS_WINDOW_Y 335
 #define GAME_DIALOG_OPTIONS_WINDOW_WIDTH 393
 #define GAME_DIALOG_OPTIONS_WINDOW_HEIGHT 117
+#endif
 
 #define GAME_DIALOG_REVIEW_WINDOW_WIDTH 640
 #define GAME_DIALOG_REVIEW_WINDOW_HEIGHT 480
@@ -1064,6 +1075,10 @@ void gameDialogRenderSupplementaryMessage(char* msg)
     _replyRect.top = 10;
     _replyRect.right = 374;
     _replyRect.bottom = 58;
+#ifdef __3DS__
+    _replyRect.top = 3;
+    _replyRect.bottom = 55;
+#endif
     _demo_copy_title(gGameDialogReplyWindow);
 
     unsigned char* windowBuffer = windowGetBuffer(gGameDialogReplyWindow);
@@ -1471,6 +1486,137 @@ int gameDialogReviewWindowFree(int* win)
 }
 
 // 0x445CA0
+#ifdef __3DS__
+struct CtrReviewLine { std::string text; int color; bool heading; };
+static std::vector<CtrReviewLine> ctrReviewLines;
+static void ctrAppendReview(const char* name,const char* text,int color) {
+    if(!text)return;
+    std::string heading=std::string(name?name:"")+":";
+    std::string line; const auto measure=[](const char* p){return fontGetStringWidth(p);};
+    ctr_dialogue::nextLine(heading,0,ctr_dialogue::HistoryText.w,measure,line);
+    ctrReviewLines.push_back({line,_colorTable[(31<<10)|(25<<5)|9],true});
+    const std::string body(text);
+    for(std::size_t at=0;at<body.size();) {
+        const auto next=ctr_dialogue::nextLine(body,at,ctr_dialogue::HistoryText.w-10,measure,line);
+        if(next<=at)break;
+        ctrReviewLines.push_back({line,color,false});at=next;
+    }
+}
+static void ctrBuildReview() {
+    ctrReviewLines.clear();
+    for(int i=0;i<gGameDialogReviewEntriesLength;++i) {
+        const auto& e=gDialogReviewEntries[i];
+        const char* reply=e.replyMessageListId<=-3?e.replyText:_scr_get_msg_str(e.replyMessageListId,e.replyMessageId);
+        ctrAppendReview(objectGetName(gGameDialogSpeaker),reply,_colorTable[992]);
+        if(e.optionMessageListId!=-3){
+            const char* option=e.optionMessageListId<=-3?e.optionText:_scr_get_msg_str(e.optionMessageListId,e.optionMessageId);
+            ctrAppendReview(objectGetName(gDude),option,_colorTable[32747]);
+        }
+    }
+}
+static void ctrTintDialogue(unsigned char* pixels,int pitch,int w,int h) {
+    if(!pixels||w<=0||h<=0||pitch<w)return;
+    const auto settings=ctrAdvancedControls();
+    const int level=settings.enhancedVisuals&&settings.enhancedContrast?2:3;
+    unsigned char shades[256];
+    for(int i=0;i<256;++i)shades[i]=_colorTable[ctr_dialogue::tone(Color2RGB(i),level,5)];
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x)pixels[y*pitch+x]=shades[pixels[y*pitch+x]];
+}
+
+// Keep the original glass texture and rounded corners. Shade the central
+// text area gradually, rather than drawing a visible rectangular inset.
+static void ctrShadeDialogueGlass(unsigned char* pixels,int pitch,int w,int h){
+    if(!pixels||w<=0||h<=0||pitch<w)return;
+    const auto settings=ctrAdvancedControls();
+    if(!settings.enhancedVisuals||!settings.enhancedContrast)return;
+    unsigned char shades[5][256];
+    for(int k=0;k<5;++k)for(int i=0;i<256;++i)
+        shades[k][i]=_colorTable[ctr_dialogue::tone(Color2RGB(i),20-2*k,20)];
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+        const int edge=std::min(std::min(x,w-1-x),std::min(y,h-1-y));
+        const int strength=std::min(4,edge/3);
+        if(strength)pixels[y*pitch+x]=shades[strength][pixels[y*pitch+x]];
+    }
+}
+static std::vector<ctr_dialogue::ResponseLine> ctrResponseLines;
+static std::vector<ctr_dialogue::ResponsePage> ctrResponsePages;
+static int ctrResponsePage=0,ctrResponseHover=-1,ctrResponsePrev=-1,ctrResponseNext=-1;
+static void ctrClearResponseButtons(){
+    for(int* id:{&ctrResponsePrev,&ctrResponseNext})if(*id!=-1){buttonDestroy(*id);*id=-1;}
+    for(int i=0;i<gGameDialogOptionEntriesLength;++i){
+        auto& e=gDialogOptionEntries[i];if(e.btn!=-1){buttonDestroy(e.btn);e.btn=-1;}
+    }
+}
+static void ctrBuildResponses(){
+    using namespace ctr_dialogue;
+    ctrResponseLines.clear();ctrResponseHover=-1;ctrResponsePage=0;
+    const auto measure=[](const char* p){return fontGetStringWidth(p);};
+    for(int i=0;i<gGameDialogOptionEntriesLength;++i){
+        const std::string body(gDialogOptionEntries[i].text);std::string line;
+        if(body.empty())ctrResponseLines.push_back({i," "});
+        for(std::size_t at=0;at<body.size();){
+            const auto next=nextLine(body,at,responseWidth,measure,line);
+            if(next<=at)break;
+            ctrResponseLines.push_back({i,line});at=next;
+        }
+    }
+    ctrResponsePages=responsePages(ctrResponseLines,responseRows(fontGetLineHeight()));
+}
+static int ctrResponseColor(int option,bool hover){
+    int color=_colorTable[hover?32747:992];
+    if(perkGetRank(gDude,PERK_EMPATHY)!=0){
+        const auto reaction=gDialogOptionEntries[option].reaction;
+        if(reaction==GAME_DIALOG_REACTION_GOOD)color=_colorTable[hover?31775:31];
+        else if(reaction==GAME_DIALOG_REACTION_BAD)color=_colorTable[hover?32074:31744];
+    }
+    return color;
+}
+static void ctrDrawResponses(bool rebuild){
+    using namespace ctr_dialogue;
+    if(gGameDialogOptionsWindow==-1)return;
+    auto* buf=windowGetBuffer(gGameDialogOptionsWindow);if(!buf)return;
+    if(rebuild)ctrClearResponseButtons();
+    _demo_copy_options(gGameDialogOptionsWindow);
+    if(ctrResponsePages.empty()){windowRefresh(gGameDialogOptionsWindow);return;}
+    ctrResponsePage=std::clamp(ctrResponsePage,0,static_cast<int>(ctrResponsePages.size())-1);
+    const auto page=ctrResponsePages[ctrResponsePage];
+    const int height=fontGetLineHeight(),step=responseStep(height),pitch=Responses.w;
+    if(height<=0||height>footerY-responseTop)return;
+    for(int row=0;row<page.count;){
+        const auto& first=ctrResponseLines[page.first+row];const int option=first.option;
+        int end=row+1;while(end<page.count&&ctrResponseLines[page.first+end].option==option)++end;
+        const int y=responseTop+row*step,h=(end-row)*step;
+        const bool hover=option==ctrResponseHover;
+        // Original Fallout selection feedback: brighten the selected text.
+        for(int i=row;i<end;++i){
+            const auto& line=ctrResponseLines[page.first+i];
+            fontDrawText(buf+(responseTop+i*step)*pitch+responseInset,line.text.c_str(),responseWidth,pitch,ctrResponseColor(option,hover));
+        }
+        if(rebuild){
+            auto& e=gDialogOptionEntries[option];e.top=y;e.bottom=y+h;
+            e.btn=buttonCreate(gGameDialogOptionsWindow,4,y-1,pitch-8,h,1200+option,1300+option,-1,choiceEvent+option,nullptr,nullptr,nullptr,0);
+            if(e.btn!=-1)buttonSetCallbacks(e.btn,_gsound_red_butt_press,_gsound_red_butt_release);
+        }
+        row=end;
+    }
+    if(ctrResponsePages.size()>1){
+        const auto ink=_colorTable[(31<<10)|(25<<5)|9],dim=_colorTable[(12<<10)|(12<<5)|10];
+        const int y=footerY+4;
+        if(height<=Responses.h-y){
+            fontDrawText(buf+y*pitch+responseInset,"< PREV",78,pitch,ctrResponsePage>0?ink:dim);
+            char count[24];snprintf(count,sizeof(count),"%d/%d",ctrResponsePage+1,static_cast<int>(ctrResponsePages.size()));
+            fontDrawText(buf+y*pitch+(pitch-fontGetStringWidth(count))/2,count,100,pitch,ink);
+            const char* next="NEXT >";fontDrawText(buf+y*pitch+pitch-responseInset-fontGetStringWidth(next),next,78,pitch,ctrResponsePage+1<static_cast<int>(ctrResponsePages.size())?ink:dim);
+        }
+        if(rebuild){
+            if(ctrResponsePage>0)ctrResponsePrev=buttonCreate(gGameDialogOptionsWindow,4,footerY+2,96,Responses.h-footerY-4,-1,-1,-1,prevEvent,nullptr,nullptr,nullptr,0);
+            if(ctrResponsePage+1<static_cast<int>(ctrResponsePages.size()))ctrResponseNext=buttonCreate(gGameDialogOptionsWindow,pitch-100,footerY+2,96,Responses.h-footerY-4,-1,-1,-1,nextEvent,nullptr,nullptr,nullptr,0);
+        }
+    }
+    windowRefresh(gGameDialogOptionsWindow);
+}
+#endif
+
 int gameDialogShowReview()
 {
     ScopedGameMode gm(GameMode::kDialogReview);
@@ -1492,6 +1638,9 @@ int gameDialogShowReview()
 
     // probably current top line or something like this, which is used to scroll
     int v1 = 0;
+#ifdef __3DS__
+    ctrBuildReview();
+#endif
     gameDialogReviewWindowUpdate(win, v1);
 
     while (true) {
@@ -1515,7 +1664,11 @@ int gameDialogShowReview()
                 v1 = 0;
             }
         } else if (keyCode == 336) {
+#ifdef __3DS__
+            if(v1 < ctr_dialogue::maxScroll(static_cast<int>(ctrReviewLines.size()),ctr_dialogue::pageLines(fontGetLineHeight()))) {
+#else
             if (v1 + 1 < gGameDialogReviewEntriesLength) {
+#endif
                 ++v1;
                 gameDialogReviewWindowUpdate(win, v1);
             }
@@ -1525,6 +1678,9 @@ int gameDialogShowReview()
         sharedFpsLimiter.throttle();
     }
 
+#ifdef __3DS__
+    std::vector<CtrReviewLine>().swap(ctrReviewLines);
+#endif
     if (gameDialogReviewWindowFree(&win) == -1) {
         return -1;
     }
@@ -1541,6 +1697,27 @@ void gameDialogReviewButtonOnMouseUp(int btn, int keyCode)
 // 0x445D44
 void gameDialogReviewWindowUpdate(int win, int origin)
 {
+#ifdef __3DS__
+    // Reflow history at near-native screen proportions instead of squeezing
+    // the original 357-pixel-high PC text area into 240 pixels.
+    constexpr auto pane=ctr_dialogue::HistoryText;
+    auto* pixels=windowGetBuffer(win);
+    if(!pixels)return;
+    auto* backdrop=_reviewBackgroundFrmImage.getData();
+    if(!backdrop)return;
+    const auto h=ctr_dialogue::History;
+    if(!ctr_dialogue::copyArtwork(backdrop,640,480,ctr_dialogue::HistoryArtwork,pixels,640,480,h))return;
+    ctrShadeDialogueGlass(pixels+pane.y*640+pane.x,640,pane.w,pane.h);
+    const int fontHeight=fontGetLineHeight(),step=fontHeight+ctr_dialogue::lineGap;
+    if(fontHeight<=0||fontHeight>pane.h)return;
+    const int visible=ctr_dialogue::pageLines(fontHeight);
+    origin=std::clamp(origin,0,ctr_dialogue::maxScroll(static_cast<int>(ctrReviewLines.size()),visible));
+    for(int row=0;row<visible&&origin+row<static_cast<int>(ctrReviewLines.size());++row){
+        const auto& line=ctrReviewLines[origin+row];const int inset=line.heading?0:10;
+        fontDrawText(pixels+(pane.y+row*step)*640+pane.x+inset,line.text.c_str(),pane.w-inset,640,line.color);
+    }
+    Rect changed{h.x,h.y,h.x+h.w-1,h.y+h.h-1};windowRefreshRect(win,&changed);
+#else
     Rect entriesRect;
     entriesRect.left = 113;
     entriesRect.top = 76;
@@ -1636,6 +1813,7 @@ void gameDialogReviewWindowUpdate(int win, int origin)
     entriesRect.bottom += 14;
     entriesRect.right = 443;
     windowRefreshRect(win, &entriesRect);
+#endif
 }
 
 // 0x445FDC
@@ -1817,6 +1995,9 @@ err:
 // 0x446454
 void _gdProcessCleanup()
 {
+#ifdef __3DS__
+    ctrClearResponseButtons();ctrResponseLines.clear();ctrResponsePages.clear();ctrResponseHover=-1;
+#endif
     for (int index = 0; index < gGameDialogOptionEntriesLength; index++) {
         GameDialogOptionEntry* optionEntry = &(gDialogOptionEntries[index]);
 
@@ -1897,7 +2078,9 @@ int _gdProcess()
     unsigned int tick = getTicks();
     int pageCount = 0;
     int pageIndex = 0;
-    int pageOffsets[10];
+    // A long localized reply can occupy more than ten pages. Each new page
+    // advances at least one byte, so the text buffer size is a safe upper bound.
+    int pageOffsets[sizeof(gDialogReplyText)];
     pageOffsets[0] = 0;
     for (;;) {
         sharedFpsLimiter.mark();
@@ -1994,18 +2177,37 @@ int _gdProcess()
             }
         }
 
+#ifdef __3DS__
+        if(keyCode==ctr_dialogue::prevEvent||keyCode==ctr_dialogue::nextEvent){
+            if(!ctrResponsePages.empty()){
+                ctrResponsePage=std::clamp(ctrResponsePage+(keyCode==ctr_dialogue::nextEvent?1:-1),0,static_cast<int>(ctrResponsePages.size())-1);
+                ctrResponseHover=-1;ctrDrawResponses(true);
+            }
+            keyCode=-1;
+        }
+#endif
         if (keyCode != -1) {
             if (keyCode >= 1200 && keyCode <= 1250) {
                 gameDialogOptionOnMouseEnter(keyCode - 1200);
             } else if (keyCode >= 1300 && keyCode <= 1330) {
                 gameDialogOptionOnMouseExit(keyCode - 1300);
-            } else if (keyCode >= 48 && keyCode <= 57) {
+            } else if ((keyCode >= 48 && keyCode <= 57)
+#ifdef __3DS__
+                || (keyCode>=ctr_dialogue::choiceEvent&&keyCode<ctr_dialogue::choiceEvent+DIALOG_OPTION_ENTRIES_CAPACITY)
+#endif
+            ) {
                 // SFALL: Prevents from using 0 to escape from dialogue at any time.
                 if (keyCode == KEY_0 && gGameDialogFix) {
                     continue;
                 }
 
                 int v11 = keyCode - 49;
+#ifdef __3DS__
+                if(keyCode>=ctr_dialogue::choiceEvent){
+                    v11=keyCode-ctr_dialogue::choiceEvent;
+                    if(v11>=gGameDialogOptionEntriesLength||gDialogOptionEntries[v11].btn==-1)continue;
+                }
+#endif
                 if (v11 < gGameDialogOptionEntriesLength) {
                     pageCount = 0;
                     pageIndex = 0;
@@ -2119,6 +2321,10 @@ int _gdProcessChoice(int a1)
 // 0x446A18
 void gameDialogOptionOnMouseEnter(int index)
 {
+#ifdef __3DS__
+    if(index>=0&&index<gGameDialogOptionEntriesLength&&gDialogOptionEntries[index].btn!=-1&&ctrResponseHover!=index){ctrResponseHover=index;ctrDrawResponses(false);}
+    return;
+#endif
     // FIXME: See explanation in `_gdProcessChoice`.
     GameDialogOptionEntry dummy;
     memset(&dummy, 0, sizeof(dummy));
@@ -2173,6 +2379,10 @@ void gameDialogOptionOnMouseEnter(int index)
 // 0x446B5C
 void gameDialogOptionOnMouseExit(int index)
 {
+#ifdef __3DS__
+    if(index==ctrResponseHover&&index>=0){ctrResponseHover=-1;ctrDrawResponses(false);}
+    return;
+#endif
     GameDialogOptionEntry* dialogOptionEntry = &(gDialogOptionEntries[index]);
 
     _optionRect.left = 0;
@@ -2225,6 +2435,10 @@ void gameDialogRenderReply()
     _replyRect.top = 10;
     _replyRect.right = 374;
     _replyRect.bottom = 58;
+#ifdef __3DS__
+    _replyRect.top = 3;
+    _replyRect.bottom = 55;
+#endif
 
     // NOTE: There is an unused if condition.
     perkGetRank(gDude, PERK_EMPATHY);
@@ -2249,6 +2463,10 @@ void _gdProcessUpdate()
     _replyRect.top = 10;
     _replyRect.right = 374;
     _replyRect.bottom = 58;
+#ifdef __3DS__
+    _replyRect.top = 3;
+    _replyRect.bottom = 55;
+#endif
 
     _optionRect.left = 5;
     _optionRect.top = 5;
@@ -2356,6 +2574,7 @@ void _gdProcessUpdate()
             }
         }
 
+#ifndef __3DS__
         int estimate = _text_num_lines(dialogOptionEntry->text, _optionRect.right - _optionRect.left) * fontGetLineHeight() + _optionRect.top + 2;
         if (estimate < _optionRect.bottom) {
             int y = _optionRect.top;
@@ -2392,7 +2611,11 @@ void _gdProcessUpdate()
                 debugPrint("Error: couldn't make button because it went below the window.\n");
             }
         }
+#endif
     }
+#ifdef __3DS__
+    ctrBuildResponses();ctrDrawResponses(true);
+#endif
 
     gameDialogRenderCaps();
     windowRefresh(gGameDialogReplyWindow);
@@ -2719,6 +2942,10 @@ void _demo_copy_title(int win)
     unsigned char* dest = windowGetBuffer(win);
 
     blitBufferToBuffer(src + 640 * 225 + 135, width, height, 640, dest, width);
+#ifdef __3DS__
+    // Retain the original grid texture, but darken it before drawing the text.
+    ctrTintDialogue(dest,width,width,height);
+#endif
 }
 
 // demo_copy_options
@@ -2761,7 +2988,29 @@ void _demo_copy_options(int win)
     }
 
     unsigned char* dest = windowGetBuffer(win);
+#ifdef __3DS__
+    // Copy the original rounded conversation panel, including its metal bezel,
+    // from the NPC or party-member subwindow before drawing native-sized text.
+    auto crop=ctr_dialogue::ResponseArtwork;
+    crop.y-=windowRect.top;
+    const int sourceWidth=windowGetWidth(gGameDialogWindow);
+    const int sourceHeight=windowGetHeight(gGameDialogWindow);
+    const ctr_dialogue::Box target{0,0,width,height};
+    if(!ctr_dialogue::copyArtwork(src,sourceWidth,sourceHeight,crop,dest,width,height,target)){
+        // Defensive fallback for modified dialogue artwork: preserve the
+        // available original pixels rather than read outside the subwindow.
+        crop.x=std::clamp(crop.x,0,std::max(0,sourceWidth-1));
+        crop.y=std::clamp(crop.y,0,std::max(0,sourceHeight-1));
+        crop.w=std::min(crop.w,sourceWidth-crop.x);
+        crop.h=std::min(crop.h,sourceHeight-crop.y);
+        if(!ctr_dialogue::copyArtwork(src,sourceWidth,sourceHeight,crop,dest,width,height,target))
+            return;
+    }
+    constexpr int side=12,top=16,bottom=16;
+    ctrShadeDialogueGlass(dest+top*width+side,width,width-2*side,height-top-bottom);
+#else
     blitBufferToBuffer(src + 640 * (335 - windowRect.top) + 127, width, height, 640, dest, width);
+#endif
 }
 
 // gDialogRefreshOptionsRect
@@ -2812,8 +3061,11 @@ void _gDialogRefreshOptionsRect(int win, Rect* drawRect)
         drawRect->right - drawRect->left,
         drawRect->bottom - drawRect->top,
         640,
-        dest + destWidth * drawRect->top,
+        dest + destWidth * drawRect->top + drawRect->left,
         destWidth);
+#ifdef __3DS__
+    ctrTintDialogue(dest+destWidth*drawRect->top+drawRect->left,destWidth,drawRect->right-drawRect->left,drawRect->bottom-drawRect->top);
+#endif
 }
 
 // 0x447A58
@@ -3061,6 +3313,24 @@ int _text_num_lines(const char* a1, int a2)
 // 0x447F80
 static int text_to_rect_wrapped(unsigned char* buffer, Rect* rect, char* string, int* a4, int height, int pitch, int color)
 {
+#ifdef __3DS__
+    if(a4!=nullptr&&pitch==GAME_DIALOG_REPLY_WINDOW_WIDTH&&buffer&&string&&rect){
+        const std::string body(string);
+        std::size_t at=std::min(static_cast<std::size_t>(std::max(0,*a4)),body.size());
+        const int fontHeight=fontGetLineHeight();
+        if(fontHeight<=0)return rect->top;
+        const int inset=10,available=pitch-2*inset;
+        std::string line;
+        while(at<body.size()&&rect->top+fontHeight<=rect->bottom){
+            const auto next=ctr_dialogue::nextLine(body,at,available,[](const char* p){return fontGetStringWidth(p);},line);
+            if(next<=at)break;
+            fontDrawText(buffer+pitch*rect->top+inset,line.c_str(),available,pitch,color&0xff);
+            at=next;rect->top+=fontHeight+1;
+        }
+        *a4=at<body.size()?static_cast<int>(at):0;
+        return rect->top;
+    }
+#endif
     return gameDialogDrawText(buffer, rect, string, a4, height, pitch, color, 1);
 }
 

@@ -45,6 +45,7 @@
 #ifdef __3DS__
 #include "platform/ctr/ctr_rectmap.h"
 #include "platform/ctr/ctr_mod_profiles.h"
+#include "platform/ctr/ctr_update_state.h"
 #include "platform/ctr/ctr_input.h"
 #include "platform/ctr/ctr_achievements.h"
 #endif
@@ -315,6 +316,7 @@ static void main_exit_system()
     backgroundSoundDelete();
 
 #ifdef __3DS__
+    ctr_update::shutdown();
     ctrModProfileStage("Engine cleanup begin");
 #endif
     gameExit();

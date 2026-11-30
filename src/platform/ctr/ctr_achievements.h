@@ -17,6 +17,7 @@
 #include "worldmap.h"
 #include "input.h"
 #include "ctr_gfx.h"
+#include "ctr_input.h"
 namespace fallout { namespace ctr_ach {
 inline Ledger ledger;
 inline bool loaded=false, nextB=false, storageError=false;
@@ -29,14 +30,20 @@ inline std::array<int,Count> toastQueue{};
 inline int toastHead=0,toastCount=0;
 inline unsigned toastElapsed=0,toastTick=0;
 inline bool toastVisible=false;
+// Collection availability is independent of whether new progress is tracked.
+inline bool collectionAvailable(){return !ctrModProfileActive();}
+inline bool supported(){return collectionAvailable()&&ctrAdvancedControls().achievements;}
+inline bool notificationsEnabled(){const auto v=ctrAdvancedControls();return v.achievements&&v.achievementNotifications;}
+inline void clearToasts(){toastHead=toastCount=0;toastElapsed=toastTick=0;toastVisible=false;notification[0]='\0';}
 inline void queueToast(int id){
-    if(id<0||id>=Count||toastCount>=Count)return;
+    if(!notificationsEnabled()||id<0||id>=Count||toastCount>=Count)return;
     for(int i=0;i<toastCount;++i)if(toastQueue[(toastHead+i)%Count]==id)return;
     toastQueue[(toastHead+toastCount)%Count]=id;++toastCount;
     if(toastCount==1){toastElapsed=0;toastVisible=false;}
     ctr_gfx_invalidate();
 }
 inline int updateToast(bool visible,unsigned now){
+    if(!notificationsEnabled()){clearToasts();return -1;}
     if(!visible||ctrModProfileActive()){toastVisible=false;return -1;}
     if(!toastCount){toastVisible=false;return -1;}
     if(toastVisible)toastElapsed+=std::min(now-toastTick,4000u);
@@ -49,16 +56,15 @@ inline void load(){
     if(loaded)return;loaded=true;
     Ledger a,b;const bool av=a.read(pathA),bv=b.read(pathB);
     if(av)ledger=a;if(bv)ledger.read(pathB);
-    if(ledger.completePlatinum(static_cast<long long>(std::time(nullptr))))ledger.dirty=true;
+    if(supported()&&ledger.completePlatinum(static_cast<long long>(std::time(nullptr))))ledger.dirty=true;
     // Normal alternating writes are monotonic: the newer slot dominates.
     // Overwrite the older slot so a failed write leaves the newest valid one.
     int scoreA=0,scoreB=0;for(int i=0;i<Count;++i){scoreA+=a.entries[i].best;scoreB+=b.entries[i].best;}
     nextB=av&&(!bv||scoreA>=scoreB);
 }
 inline void flush(){if(!loaded||!ledger.dirty)return;lastWrite=getTicks();const char* path=nextB?pathB:pathA;Ledger check;if(ledger.write(path)&&check.read(path)){nextB=!nextB;ledger.dirty=false;storageError=false;}else storageError=true;}
-inline bool supported(){return !ctrModProfileActive();}
 inline void announce(int count,int last,bool imported){
-    if(count<=0)return;
+    if(count<=0||!notificationsEnabled())return;
     if(imported||count>1)std::snprintf(notification,sizeof(notification),"%d achievements unlocked",count);
     else std::snprintf(notification,sizeof(notification),"%s",defs[last].name);
     if(imported){char message[96];std::snprintf(message,sizeof(message),"Achievements synced: %d unlocked.",count);displayMonitorAddMessage(message);}

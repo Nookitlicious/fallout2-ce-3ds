@@ -1,0 +1,8 @@
+V3.0 Beta 1.1
+Pip-Boy software update menu and changelog.
+Persistent Vault Boy update notices.
+Verified CIA and 3DSX downloads.
+Use the game EXIT button before installing.
+Enhanced graphics options and dialogue readability.
+Refined HUD, inventory and menus.
+Achievement and notification settings.

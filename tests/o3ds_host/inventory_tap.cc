@@ -3,6 +3,14 @@
 #include <cstdio>
 using namespace fallout::ctr_inventory_tap;
 int main(){
+    const unsigned char mask[9]={0,0,0,0,7,0,0,0,0};
+    for(int y=0;y<3;++y)for(int x=0;x<3;++x)
+        assert(outlinePixel(mask,3,3,x,y)==((x==1)!=(y==1)));
+    assert(!outlinePixel(mask,3,3,-1,1));
+    assert(!outlinePixel(mask,3,3,3,1));
+    const unsigned char edge[4]={7,0,0,0};
+    assert(outlinePixel(edge,2,2,1,0)&&outlinePixel(edge,2,2,0,1));
+    assert(!outlinePixel(edge,2,2,1,1));
     assert(!drag(104,104,100,100));assert(drag(105,100,100,100));assert(drag(100,95,100,100));
     Selection a;assert(a.update(false,false,-1,false,0,0)==-3);
     assert(a.update(true,true,-1,true,20,30)==-3);

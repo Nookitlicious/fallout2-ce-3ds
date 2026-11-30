@@ -5,10 +5,12 @@ namespace fallout {
 Object player{},dog{},armor{},*gDude=&player;std::array<Object,100> items{};std::array<InventoryItem,100> inv{};
 int gGameGlobalVarsLength=1000;
 static bool mod=false, all=false;static int lvl=1,loc=0,skill=0,kills=0,cash=0,car=0,party=1,geck=0,mapid=MAP_ARROYO_TEMPLE,rad=0,base=5;static unsigned tick=1000;
+static ctr_advanced::Values preferences;static int messages=0;
+ctr_advanced::Values ctrAdvancedControls(){return preferences;}
 bool ctrModProfileActive(){return mod;}
 unsigned int getTicks(){return tick;}
 void ctr_gfx_invalidate(){}
-void displayMonitorAddMessage(char*){}
+void displayMonitorAddMessage(char*){++messages;}
 bool wmAreaIsKnown(int i){return i<loc||(all&&i>=CITY_SPECIAL_ENCOUNTER_WHALE&&i<=CITY_SPECIAL_ENCOUNTER_GUARDIAN_OF_FOREVER);}
 int wmAreaVisitedState(int i){return i<loc?2:0;}
 int mapGetCurrentMap(){return mapid;}
@@ -30,6 +32,17 @@ int itemGetType(Object*){return ITEM_TYPE_MISC;}
 int main(){using namespace fallout;using namespace fallout::ctr_ach;
     std::filesystem::create_directories("sdmc:/3ds/fallout2");
     scan(true);assert(ledger.total()==0);
+    preferences.achievements=false;mapid=MAP_ARROYO_VILLAGE;scan(true);event(Rounds,10);finishStory();assert(ledger.total()==0&&ledger.entries[Rounds].best==0&&collectionAvailable());
+    preferences.achievements=true;preferences.achievementNotifications=false;
+    scan(true);assert(ledger.total()==1&&toastCount==0&&messages==0);
+    preferences.achievementNotifications=true;queueToast(Trial);assert(toastCount==1);
+    preferences.achievementNotifications=false;assert(updateToast(true,tick)==-1&&toastCount==0);
+    preferences.achievementNotifications=true;queueToast(Trial); // restore queue expected by original test
+    preferences.achievements=false;assert(!supported()&&collectionAvailable()&&ledger.unlocked(Trial));
+    const int beforeMessages=messages;
+    event(Rounds,500);scan(true);finishStory();assert(ledger.total()==1&&messages==beforeMessages&&ledger.entries[Rounds].best==0);
+    preferences.achievements=true;
+
     mapid=MAP_ARROYO_VILLAGE;scan(true);assert(ledger.total()==1);
     lvl=10;scan(true);assert(ledger.unlocked(Pacifist));
     lvl=30;loc=17;skill=150;kills=500;cash=1000000;car=1;party=4;geck=1;armor.pid=PROTO_ID_ADVANCED_POWER_ARMOR;rad=500;base=10;all=true;

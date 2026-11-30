@@ -4,6 +4,10 @@
 using namespace fallout::ctr_inventory_info;
 int main(){
     auto measure=[](const std::string& s){return int(s.size())*8;};
+    assert(ellipsize("short",40,measure)=="short");
+    assert(ellipsize("longer",40,measure)=="lo...");
+    assert(ellipsize("short",40,measure,true)=="sh...");
+    assert(ellipsize("long",16,measure)=="..");
     const auto lines=wrap("Sawed-off shotgun\nA shortened barrel and stock.",80,measure);
     assert(lines.front()=="Sawed-off"&&lines[1]=="shotgun");
     assert(wrap("one two\n\nthree",80,measure)==(std::vector<std::string>{"one two","","three"}));

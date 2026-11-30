@@ -25,6 +25,7 @@
 #include "ctr_metal_menu.h"
 #include "ctr_controls_help.h"
 #include "ctr_achievements_menu.h"
+#include "ctr_update_menu.h"
 #include "ctr_gfx.h"
 namespace fallout {
 namespace {
@@ -207,12 +208,13 @@ int ctrModProfileMenu() {
         fontSetCurrent(101);
         panel(160,240,320,240,dark);
         size_t page=(selected/3)*3;
-        bool buttonsOk=true, openHelp=false, openSettings=false, openAchievements=false;
+        bool buttonsOk=true, openHelp=false, openSettings=false, openAchievements=false, openUpdates=false;
         auto button=[&](int x,int y,int width,int height,int code,const std::string& text,bool highlight,bool lamp=true){
             if (metalMenu.button(win,x,y,width,height,width,height,code,text.c_str(),highlight,lamp)<0) buttonsOk=false;
         };
         for(size_t i=0;i<3 && page+i<profiles.size();++i) button(164,244+int(i)*41,312,39,2000+int(i),profiles[page+i]+(profiles[page+i]==active?"  [ACTIVE]":""),page+i==selected);
-        button(164,367,312,39,2017,"ACHIEVEMENTS",false);
+        button(164,367,154,39,2017,"ACHIEVEMENTS",false,false);
+        button(322,367,154,39,2018,"UPDATES",false,false);
         button(164,410,72,29,2010,"PREV",false,false); button(240,410,72,29,2011,"NEXT",false,false);
         button(316,410,160,29,2014,"ACTIVATE",false); button(164,443,74,33,2012,"PREFS",false,false); button(241,443,74,33,2015,"GUIDE",false,false); button(318,443,80,33,2016,"SETUP",false,false); button(401,443,75,33,2013,"BACK",false,false);
         windowRefresh(win);
@@ -229,6 +231,7 @@ int ctrModProfileMenu() {
                 continue;
             }
             if(key==KEY_ESCAPE || key==2013){done=true;break;}
+            if(key==2018){openUpdates=true;break;}
             if(key==2017){openAchievements=true;break;}
             if(key==2012){result=1;done=true;break;}
             if(key==2015 || (pressed & KEY_X)){openHelp=true;break;}
@@ -242,8 +245,9 @@ int ctrModProfileMenu() {
         }
         windowDestroy(win);
         metalMenu.clear();
-        if(openHelp || openSettings || openAchievements) {
-            if(openAchievements) ctr_ach::showMenu();
+        if(openHelp || openSettings || openAchievements || openUpdates) {
+            if(openUpdates) ctr_update::showMenu();
+            else if(openAchievements) ctr_ach::showMenu();
             else if(openSettings) ctrControlSettingsMenu();
             else ctrControlsHelpMenu();
             previous=ctr_input.frame.kHeld;

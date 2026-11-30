@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <cctype>
+#include <algorithm>
 namespace fallout::ctr_inventory_info {
 // The right-hand spare texture atlas region is 384 x 512. Only its first
 // 240 rows are used here; gameplay HUD and inventory information are exclusive.
@@ -18,6 +19,16 @@ inline constexpr int sliceAxis(int p,int dst,int src,int dl,int dr,int sl,int sr
 }
 inline bool ready=false,dirty=false;
 inline void clear(){ready=false;dirty=true;}
+// Fit a single line without clipping the last visible glyph. Keep the
+// readable prefix when the original text exceeds its panel.
+template<class Measure> std::string ellipsize(std::string text,int width,Measure measure,bool force=false) {
+    if(!force&&measure(text)<=width)return text;
+    std::string dots="...";
+    while(!dots.empty()&&measure(dots)>width)dots.pop_back();
+    while(!text.empty()&&measure(text+dots)>width)text.pop_back();
+    while(!text.empty()&&text.back()==' ')text.pop_back();
+    return text+dots;
+}
 // Wrap by real font measurements, including explicit newlines and long words.
 template<class Measure> std::vector<std::string> wrap(const std::string& text,int width,Measure measure) {
     std::vector<std::string> lines;

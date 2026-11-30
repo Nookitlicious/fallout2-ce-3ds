@@ -7,6 +7,7 @@
 #include "ctr_main_menu_layout.h"
 #include "ctr_input.h"
 #include "ctr_gameplay_shortcuts.h"
+#include "ctr_dialogue_layout.h"
 
 //#include "plib/gnw/gnw.h"
 //#include "game/loadsave.h"
@@ -424,20 +425,21 @@ void ctr_rectmap_init()
     addRectMap(DISPLAY_PAUSE,             0, 240,  72, 160, 215,  71,   0, 178, 240);
 
     addRectMap(DISPLAY_DIALOG_TOP,        0,  80,   0, 480, 290,   0,   0, 397, 240);
-    addRectMap(DISPLAY_DIALOG_TOP,        1, 130, 225, 390,  65,  10,   0, 380,  60); // full reply window
+    addRectMap(DISPLAY_DIALOG_TOP,        1, 130, 225, 390,  65,   5,   0, 390,  65); // full reply window
 
-    addRectMap(DISPLAY_DIALOG,            0, 120, 320, 407, 160,   0,  80, 320, 160); // full options window + margins
+    { constexpr auto a=ctr_dialogue::Responses;constexpr auto b=ctr_dialogue::ResponsesScreen;
+      addRectMap(DISPLAY_DIALOG,0,a.x,a.y,a.w,a.h,b.x,240-b.y-b.h,b.w,b.h); } // native text + exact touch mapping
     addRectMap(DISPLAY_DIALOG,            1,   5, 440,  70,  37,  45,  10,  70,  37); // bottom review
     addRectMap(DISPLAY_DIALOG,            2, 575, 324,  50,  28, 135,  15,  50,  28); // bottom barter
     addRectMap(DISPLAY_DIALOG,            3, 575, 399,  50,  28, 210,  15,  50,  28); // bottom about
-    addRectMap(DISPLAY_DIALOG,            4,   5, 417,  70,  18,  48,  52,  70,  18); // bottom review text
-    addRectMap(DISPLAY_DIALOG,            5, 565, 305,  70,  18, 125,  52,  70,  18); // bottom barter text
-    addRectMap(DISPLAY_DIALOG,            6, 565, 360,  70,  35, 200,  44,  70,  35); // bottom about text
+    addRectMap(DISPLAY_DIALOG,            4,   5, 417,  70,  18,  48,  48,  70,  16); // bottom review text
+    addRectMap(DISPLAY_DIALOG,            5, 565, 305,  70,  18, 125,  48,  70,  16); // bottom barter text
+    addRectMap(DISPLAY_DIALOG,            6, 565, 360,  70,  35, 200,  48,  70,  16); // bottom about text
 
     // Review buttons are independent of the normal dialogue options window.
-    addRectMap(DISPLAY_DIALOG_REVIEW, 0, 475, 152, 35, 35, 32, 130, 100, 100);
-    addRectMap(DISPLAY_DIALOG_REVIEW, 1, 475, 191, 35, 37, 188, 130, 100, 100);
-    addRectMap(DISPLAY_DIALOG_REVIEW, 2, 499, 398, 82, 46, 78, 18, 164, 92);
+    addRectMap(DISPLAY_DIALOG_REVIEW, 0, 475, 152, 35, 35, 46, 128, 70, 70);
+    addRectMap(DISPLAY_DIALOG_REVIEW, 1, 475, 191, 35, 37, 204, 126, 70, 74);
+    addRectMap(DISPLAY_DIALOG_REVIEW, 2, 499, 398, 82, 46, 98, 32, 123, 69);
     // Town entrance list is an engine window occupying the right-hand panel.
     addRectMap(DISPLAY_TOWN_ENTRANCES, 0, 472, 0, 168, 480, 0, 0, 320, 240);
 

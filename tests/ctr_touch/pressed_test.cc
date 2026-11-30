@@ -55,6 +55,26 @@ int main(){
     }
     assert(hit(controlPad.x,controlPad.y)==Stick);
     assert(hit(controlPad.x+controlPad.w-1,controlPad.y+controlPad.h-1)==Stick);
+    // The four navigation keys use equal spacing and widths, and the bottom
+    // row has a shared baseline, equal gaps and no overlaps with live tiles.
+    for(int i=1;i<4;++i){
+        const auto a=commandButtons[i-1].dst,b=commandButtons[i].dst;
+        assert(a.y==b.y&&a.h==b.h&&a.w==b.w&&b.x-(a.x+a.w)==8);
+    }
+    const Box bottom[]={directToggle,runToggle,commandButtons[4].dst,commandButtons[5].dst};
+    const Action actions[]={DirectToggle,RunToggle,Interact,ActionMode};
+    for(int i=0;i<4;++i){
+        const auto b=bottom[i];
+        assert(b.y==216&&b.h==22&&b.x>=0&&b.x+b.w<=320&&b.y+b.h<=240);
+        if(i)assert(b.x-(bottom[i-1].x+bottom[i-1].w)==4);
+        for(int y=b.y;y<b.y+b.h;++y)for(int x=b.x;x<b.x+b.w;++x){
+            assert(!controlPad.contains(x,y));
+            for(const auto& tile:hudTiles)assert(!tile.dst.contains(x,y));
+            assert(hit(x,y)==actions[i]);
+            assert(at(actions[i],x,y)==actions[i]);
+            ++n;
+        }
+    }
     assert(hit(210,220)==Interact&&hit(290,220)==ActionMode);
     assert(hit(280,20)==EndTurn&&hit(280,65)==EndCombat);
     for(bool swapped:{false,true}){

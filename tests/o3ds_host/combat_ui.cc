@@ -1,6 +1,7 @@
 #include "platform/ctr/ctr_combat_ui.h"
 #include "platform/ctr/ctr_touch_play.h"
 #include "platform/ctr/ctr_inventory_info.h"
+#include "platform/ctr/ctr_hud_polish.h"
 #include <cassert>
 #include <cstdio>
 using namespace fallout;
@@ -43,7 +44,7 @@ int main() {
     }
     using namespace ctr_combat_ui;
     // Test the exact renderer's original-art crop and nine-slice mapping.
-    for(const auto crop:{PipMonitorCrop,LogMonitorCrop}){
+    for(const auto crop:{LogMonitorCrop}){
         for(int y=0;y<MonitorHeight;++y)for(int x=0;x<MonitorWidth;++x){
             const int sx=ctr_inventory_info::sliceAxis(x,MonitorWidth,crop.w,MonitorLeft,MonitorRight,crop.l,crop.r);
             const int sy=ctr_inventory_info::sliceAxis(y,MonitorHeight,crop.h,MonitorTop,MonitorBottom,crop.t,crop.b);
@@ -55,7 +56,23 @@ int main() {
         }
     }
     for(int y=ReadoutY;y<ReadoutBottom;++y)for(int x=ReadoutX;x<ReadoutX+ReadoutWidth;++x)assert(monitorInterior(x,y));
-    puts("Pip-Boy and fallback CRT crop, frame caps, readout and button separation: PASS");
+    // Exercise the four-row text layout and the taller-font fallback.
+    for(int count:{4,3})for(int line=1;line<=16;++line){
+        const auto l=ctr_hud_polish::layout(ReadoutWidth,ReadoutBottom-ReadoutY,count,line,ReadoutWidth,1);
+        assert(l.valid==(count*line<=ReadoutBottom-ReadoutY));
+        if(!l.valid)continue;
+        for(int row=0;row<count;++row)for(int y=ReadoutY+l.y+row*l.step;y<ReadoutY+l.y+row*l.step+line;++y)
+            for(int x=ReadoutX;x<ReadoutX+(count==4&&row>=2?ShortReadoutWidth:l.width);++x){
+                assert(monitorInterior(x,y));
+                if(count==4&&ReadoutY+l.y+l.step+line<=ReticleY-ReticleRadius)assert(!reticlePixel(x,y));
+            }
+    }
+    for(int y=ReticleY-ReticleRadius;y<=ReticleY+ReticleRadius;++y)
+        for(int x=ReticleX-ReticleRadius;x<=ReticleX+ReticleRadius;++x)if(reticlePixel(x,y)){
+            assert(monitorInterior(x,y));assert(x>=ReadoutX+ShortReadoutWidth);
+        }
+    assert(reticlePixel(ReticleX,ReticleY));
+    puts("Live bezel crop, glass bounds, four-row readout and reticle separation: PASS");
     resetOverlay();assert(!overlay);selectOverlay(true);assert(overlay);selectOverlay(false);assert(!overlay);selectOverlay(true);assert(overlay);toggleOverlay();assert(!overlay);selectOverlay(false);selectOverlay(true);assert(!overlay);toggleOverlay();assert(overlay);selectOverlay(false);assert(overlay);resetOverlay();assert(!overlay);
     int shotCounts[8]{};
     for(int y=0;y<240;++y)for(int x=0;x<320;++x){

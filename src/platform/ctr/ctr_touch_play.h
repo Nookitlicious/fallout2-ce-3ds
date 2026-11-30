@@ -12,22 +12,23 @@ struct HudTile { Box src, dst; int previewArt = -1; Action action = Hud; };
 enum HudTileIndex { WeaponTile = 1, CombatTile = 3, StatsTile = 4 };
 inline constexpr HudTile hudTiles[]={
     {{0,380,206,100},{0,0,196,103}},     // live message log
-    {{260,380,200,100},{6,143,137,75}}, // weapon and action points
-    {{218,386,22,21},{234,146,23,23},6,Hands},  // original red hand switch
+    {{260,380,200,100},{6,141,137,73}}, // weapon and action points
+    {{218,386,22,21},{237,143,23,23},6,Hands},  // original red hand switch
     {{580,418,57,58},{250,13,67,76}},   // TURN and END
     {{460,380,60,100},{197,0,50,102}},   // HP and AC
-    {{523,386,22,21},{278,146,23,23},6,Skills},  // Skilldex
-    {{210,441,34,34},{255,177,23,23},18,Options}, // Options
+    {{523,386,22,21},{279,143,23,23},6,Skills},  // Skilldex
+    {{210,441,34,34},{258,177,23,23},18,Options}, // Options
 };
-// All six command keys share one face and the same hit-test geometry.
+// Equal-width navigation keys and a common bottom switch/action row.
+// Renderer and input both consume these rectangles.
 struct CommandButton { Box dst; Action action; const char* label; };
 inline constexpr CommandButton commandButtons[]={
-    {{12,110,65,26},Inventory,"INV"},
-    {{89,110,65,26},Map,"MAP"},
-    {{166,110,65,26},Character,"CHA"},
-    {{243,110,65,26},Pip,"PIP"},
-    {{208,215,54,24},Interact,"INTERACT"},
-    {{264,215,54,24},ActionMode,"ACTION"},
+    {{8,110,70,26},Inventory,"INV"},
+    {{86,110,70,26},Map,"MAP"},
+    {{164,110,70,26},Character,"CHA"},
+    {{242,110,70,26},Pip,"PIP"},
+    {{208,216,52,22},Interact,"INTERACT"},
+    {{264,216,52,22},ActionMode,"ACTION"},
 };
 // Targeting overlays the log; the red toggle occupies the unused space above HP.
 inline constexpr Box combatToggle{198,2,48,17};
@@ -36,7 +37,7 @@ inline constexpr CommandButton combatButtons[]={
     {{99,79,45,23},ReloadWeapon,"RELOAD"},{{147,79,46,23},AimWeapon,"AIM"},
 };
 inline constexpr bool combatCommand(Action a){return a>=PrevTarget&&a<=AimWeapon;}
-inline constexpr Box directToggle{5,222,98,17}, runToggle{108,222,96,17};
+inline constexpr Box directToggle{4,216,98,22}, runToggle{106,216,98,22};
 inline bool hudSource(int x,int y,int& sx,int& sy) {
     for(const auto& t:hudTiles) if(t.dst.contains(x,y)) {
         sx=t.src.x+(x-t.dst.x)*t.src.w/t.dst.w;
